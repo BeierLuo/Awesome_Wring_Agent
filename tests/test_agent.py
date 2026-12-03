@@ -12,7 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import pymupdf
 from writing_agent import WritingAgent, initial_contents, AgentStopped
-from paper_tools import PaperTools
+from paper_tools import MAX_TOOL_CHARS, PaperTools
 
 
 def final(text='Revised abstract.'):
@@ -176,14 +176,15 @@ class AgentTests(unittest.TestCase):
         paper = PaperTools(self.folder, self.state)
         text = '中文"\n\\' * 3000
         self.sections[0]['text'] = text
-        paper.tool_chars = 47000
+        used = MAX_TOOL_CHARS - 1000
+        paper.tool_chars = used
         args = {'section_id': self.sections[0]['id'], 'offset': 73}
         result = paper.execute('read_section', args)
         self.assertTrue(result['turn_limit_reached'])
         self.assertGreater(result['next_offset'], 73)
         self.assertEqual(result['text'], text[73:result['next_offset']])
-        self.assertEqual(paper.tool_chars, 47000 + len(json.dumps(result, ensure_ascii=False)))
-        self.assertLessEqual(paper.tool_chars, 48000)
+        self.assertEqual(paper.tool_chars, used + len(json.dumps(result, ensure_ascii=False)))
+        self.assertLessEqual(paper.tool_chars, MAX_TOOL_CHARS)
         with self.assertRaisesRegex(ValueError, '根据已有资料回答'):
             paper.execute('read_section', args)
 

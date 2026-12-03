@@ -1,5 +1,6 @@
 """Local reference papers and cached, source-anchored writing-style examples."""
-import hashlib,json,re,threading,uuid,fcntl
+import hashlib,json,re,threading,uuid
+from file_lock import lock_file
 from pathlib import Path
 import pymupdf
 
@@ -69,7 +70,7 @@ def analyze_next(root,pid,generate,instructions):
         ANALYZING.add(pid)
     handle=(paper_path(root,pid)/'analysis.lock').open('a')
     try:
-        try:fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        try:lock_file(handle,blocking=False)
         except BlockingIOError:raise ValueError('这篇论文正在分析，请稍候') from None
         p=read(root,pid)
         if p['done']==p['batches']:return summary(p)
@@ -169,6 +170,7 @@ def find_papers(root,query,selected_ids=None,limit=10):
         haystack=(item['name']+' '+front).casefold()
         if all(term in haystack for term in terms):
             matches.append({**item,'in_project_scope':not selected_ids or item['id'] in selected_ids,
+                            **({'indexed_sections':paper['source_index']['directory']} if 'source_index' in paper else {}),
                             'original_available':(paper_path(root,item['id'])/'original.pdf').is_file()})
     return {'papers':matches[:limit],'total':len(matches),'truncated':len(matches)>limit,
             'scope':'whole_reference_library','notice':'按论文身份查找，不受风格分析、段落作用或 Project 参考选择过滤；读取时使用返回的完整 paper id。'}
@@ -177,11 +179,31 @@ def find_papers(root,query,selected_ids=None,limit=10):
 def read_reference(root,paper_id,section,offset=0,max_chars=6000):
     """Read source text without depending on the style-example shortlist."""
     from style_memory import SECTIONS,section_key
-    if section not in SECTIONS:raise ValueError('参考章节类型无效')
+    if not isinstance(section,str) or len(section)>100:raise ValueError('参考章节类型无效')
     if type(offset) is not int or offset<0 or type(max_chars) is not int or not 1<=max_chars<=12000:raise ValueError('原文读取范围无效')
     try:paper=read(root,paper_id)
     except FileNotFoundError:raise ValueError('参考论文不存在，请先查询论文目录取得有效 ID') from None
     records=[];status='section_not_indexed'
+    index=paper.get('source_index',{})
+    key=section.strip().casefold()
+    if key in index.get('ranges',{}):
+        start,end=index['ranges'][key]
+        left=min(start+offset,end)
+        right=min(left+max_chars,end)
+        pages=index['pages']
+        snippet='\n'.join(pages)[left:right]
+        sources=[]
+        position=0
+        for page,body in enumerate(pages,1):
+            next_page=position+len(body)+1
+            if left<right and left<next_page and right>position:
+                sources.append({'page':page,'source_id':f'{paper_id[:12]}:{key}:p{page}','section':key})
+            position=next_page
+        return {'paper_id':paper_id,'paper':paper['name'],'section':key,'status':'ok' if start<end else 'section_empty',
+                'analysis_status':paper['status'],'text':snippet,'offset':offset,
+                'next_offset':right-start if right<end else None,'text_truncated':offset>0 or right<end,
+                'sources':sources,'notice':'按 PDF 章节边界读取，页码为 PDF 页序。'}
+    if section not in SECTIONS:raise ValueError('未找到此章节，请按论文目录返回的编号或章节类型读取')
     if section=='abstract':
         path=paper_path(root,paper_id)/'original.pdf'
         if path.is_symlink():raise ValueError('不支持论文链接文件')

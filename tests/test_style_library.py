@@ -11,6 +11,18 @@ class LibraryTests(unittest.TestCase):
   self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.root=Path(self.temp.name).resolve();self.library=self.root/'library';self.project=self.root/'project';self.project.mkdir()
   doc=pymupdf.open();page=doc.new_page();page.insert_text((60,60),'Prior work assumes clean labels. However, real data contain noise.\nThis gap motivates a more robust training approach.')
   self.raw=doc.tobytes();doc.close();self.paper=lib.ingest(self.raw,'reference.pdf',self.library)
+ def test_indexed_appendix_boundaries_and_page_citations(self):
+  pid=self.paper['id'];paper=lib.read(self.library,pid)
+  pages=['References\nA.1 Protocol','Continued.\nA.2 Baselines']
+  paper['source_index']={'pages':pages,'ranges':{'a.1':[11,34]},'directory':{'a.1':'Protocol'}}
+  lib.write(self.library/pid/'paper.json',paper)
+  self.assertEqual(lib.find_papers(self.library,'reference')['papers'][0]['indexed_sections'],{'a.1':'Protocol'})
+  first=lib.read_reference(self.library,pid,'A.1',max_chars=13)
+  rest=lib.read_reference(self.library,pid,'a.1',offset=first['next_offset'])
+  self.assertEqual(first['text']+rest['text'],'A.1 Protocol\nContinued.')
+  self.assertEqual([s['page'] for s in first['sources']],[1])
+  self.assertEqual([s['page'] for s in rest['sources']],[2])
+  self.assertIsNone(rest['next_offset'])
  def test_named_reference_lookup_and_abstract_bypass_example_shortlist(self):
   doc=pymupdf.open();page=doc.new_page()
   page.insert_text((50,50),'HaloScope: Test paper\nXuefeng Du 2024\nAbstract\nThis is the original abstract. The final result is accurate.\nCode is available at https://example.test/code.\n1\nIntroduction\nINTRODUCTION MUST NOT LEAK.')

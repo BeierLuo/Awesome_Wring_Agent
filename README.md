@@ -2,9 +2,11 @@
 
 [中文 README](README.zh-CN.md)
 
+**Published version: [Caret 0.3.10](releases/v0.3.10/README.md).** This release matches the functionality of the December 1 local 0.3.9 build. The later source autosave change is not included.
+
 **A local writing desk for research papers.** Open a PDF or LaTeX project, choose a section, and work on the argument with Gemini or OpenAI. Bring in papers whose writing you admire and use their paragraphs as examples when shaping your own. Read the suggestion against the typeset page, decide which wording to keep, and return to any saved section version.
 
-[Download for Apple Silicon](https://github.com/BeierLuo/Awesome_Wring_Agent/releases/latest) · [Run from source](#run-from-source) · [macOS setup](#macos-application) · [Changelog](CHANGELOG.md)
+[Download for Apple Silicon](https://github.com/BeierLuo/Awesome_Wring_Agent/blob/v0.3.10/releases/v0.3.10/Caret.dmg?raw=true) · [Run from source](#run-from-source) · [macOS setup](#macos-application) · [Changelog](CHANGELOG.md)
 
 ![Caret showing the Motivation section, a writing conversation and the compiled paper side by side](docs/screenshots/writing-workspace.png)
 
@@ -24,7 +26,7 @@ Suppose you are revising the opening of *Finding Shade on City Streets*. You wan
 
 ## From a page to a paragraph
 
-**Start with the manuscript you have.** Import a PDF to identify its sections, extract the original text and work in Markdown with rendered math. Import a LaTeX ZIP to keep the original source tree, edit included files and export the project again. Each section has its own conversation and version history, with a whole-paper thread for questions that span sections.
+**Start with the manuscript you have.** Import a PDF to identify its sections, extract the original text and work in Markdown with rendered math. When running the current source, import a LaTeX folder or ZIP into a separate Caret workspace. Use **Files** to edit source and bibliography files or preview a figure alongside the compiled paper. Use **Outline** to return to a section. Each section has its own conversation and version history, with a whole-paper thread for questions that span sections.
 
 **Move between print and source.** In a compiled LaTeX project, double-click the PDF to jump to the source line. Select a passage to give the writer its underlying TeX paragraph, including equations. Switch to Source for a manual edit, then recompile to see the result.
 
@@ -62,9 +64,15 @@ python server.py
 
 On macOS, after installing the dependencies, you can also double-click `Launch Caret.command` to start the workspace.
 
-On Windows, use `.venv\Scripts\python.exe` for the installation and server commands. Open <http://127.0.0.1:8768/en/> for English or <http://127.0.0.1:8768/> for the default interface. The language switch shares projects and settings across both views and preserves the language of your text.
+On Windows, use `.venv\Scripts\python.exe -X utf8` for the installation and server commands. Open <http://127.0.0.1:8768/en/> for English or <http://127.0.0.1:8768/> for the default interface. The language switch shares projects and settings across both views and preserves the language of your text.
 
 The server listens on the loopback interface. Use `python server.py --port 8769 --no-open` to choose a port and skip opening the browser. Use `--root /path/to/private-workspaces` to move manuscript workspaces. API settings and the shared reference library still use the application directory.
+
+### Windows preview
+
+A separate Windows preview installer can be built with `python windows/build.py`. The ZIP is written to `dist/tmp/windows/Caret-Windows-Preview.zip`; extract it on Windows and double-click `Install.cmd`. Installation downloads Python 3.12, Git, WebView2 and Python dependencies as needed, then creates a **Caret Windows Preview** desktop shortcut. See [Windows setup and limitations](windows/README-Windows.txt).
+
+This is a source-based testing package for Windows 10/11 x64, not a signed standalone EXE. It has not yet been installed or visually tested on Windows; ARM is unverified. Local LaTeX compilation is unavailable in this preview; source editing and ZIP export remain available. Data lives separately at `%LOCALAPPDATA%\Draft\WindowsPreview`, and does not automatically sync with your Mac. Existing Mac installations are unaffected.
 
 ### Connect a model
 
@@ -87,7 +95,28 @@ The model menu applies to the next message and locks during generation. Add alte
 
 Use the chapter list on the left, Assistant or Source in the middle and the compiled PDF on the right. Save your source and choose **Recompile**, or press ⌘S to save and compile. A successful build refreshes the current page. A failed build leaves the last successful PDF visible. You can scroll, jump to a page, zoom, fit the page or width, and drag the divider. Narrow windows stack the editor above the preview. Drag the handle above the message box to resize it or double-click to reset.
 
-On macOS, install Tectonic on your PATH or place a compatible executable at `.tools/tectonic`. The first build may download TeX packages. Projects requiring LuaLaTeX, external scripts or other tools may need a different compiler. Other platforms support editing and ZIP export.
+On macOS, choose a LaTeX installation for your needs:
+
+- **For a lightweight setup, use Tectonic.** Put `tectonic` on your `PATH` or place a compatible executable at `.tools/tectonic`. The first build may download TeX packages.
+- **To match your Overleaf compilation environment, use [MacTeX](https://www.tug.org/mactex/)**, the macOS distribution of TeX Live. Match your Overleaf project's [TeX Live version and compiler](https://docs.overleaf.com/getting-started/recompiling-your-project/selecting-a-tex-live-version-and-latex-compiler); installing MacTeX alone does not guarantee identical output, since package versions, fonts and build settings also matter. Caret currently offers **pdfLaTeX · TeX Live 2026** alongside Tectonic; select it for an Overleaf project using pdfLaTeX and TeX Live 2026, then recompile.
+
+With [Homebrew](https://brew.sh/) installed, run the command for your chosen option in Terminal.
+
+[Tectonic](https://formulae.brew.sh/formula/tectonic):
+
+```sh
+brew install tectonic
+```
+
+[MacTeX](https://formulae.brew.sh/cask/mactex):
+
+```sh
+brew install --cask mactex
+```
+
+After installing MacTeX, reopen Terminal so its command-line tools are available on your `PATH`. Homebrew installs the currently available MacTeX release; check that its TeX Live version matches your Overleaf project and the compiler option selected in Caret.
+
+The repository does not bundle a compiler or cache. Isolated compilation currently supports macOS; other platforms support editing and ZIP export. Projects requiring LuaLaTeX, external scripts or other tools may need a different compilation workflow.
 
 Double-click text in a freshly compiled PDF to jump to the source line, including in files loaded with `\input`. Recompile older projects to generate SyncTeX data. Formulas, macros and figures may map to a nearby command. Drag to select or copy embedded text. To revise a paragraph, select text and choose the paragraph-edit action. Inspect the selected TeX above the message box. Caret keeps the selection per chapter across messages and reloads, highlights it in the preview, and follows it after accepted edits and recompilation. Selections can span pages within one file and chapter. If external edits make the range ambiguous, select it again.
 
@@ -145,6 +174,6 @@ Model tests use mock responses. Verify live provider access separately in settin
 
 ### Builds and releases
 
-Use `python macos/build.py --plan` to inspect a build. The default build writes Caret.app and Caret.dmg under `dist/tmp/` using the current version. Verify it with `python macos/check_installation.py`. Accumulate changes there until a release is explicitly requested. For an approved release, run `python macos/build.py --release --version X.Y.Z` and `python macos/check_installation.py --release`. Installation is a separate step.
+Use `python macos/build.py --plan` to inspect a build. The default build writes Caret.app and Caret.dmg under `dist/tmp/` using the current version. Verify it with `python macos/check_installation.py`. For a requested local app update, pass the current version to `python macos/build.py --release --version X.Y.Z`. Verify the bundle before installation. Bump the version when pushing a batch of accumulated changes for release.
 
 After successful release validation, the cleanup tool archives redundant app copies that match the installed release. It preserves running apps, unpublished builds, the release DMG and the three most recent rollback archives. Use `python3 macos/cleanup_releases.py` to preview cleanup and add `--apply` to execute it. Manuscript versions and preference history are recorded independently of application releases.

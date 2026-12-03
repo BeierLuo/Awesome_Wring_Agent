@@ -32,8 +32,10 @@ with tempfile.TemporaryDirectory(prefix='draft-check-') as tmp:
         assert 'DraftProjectPath' not in info
         subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True)
         env = dict(os.environ, DRAFT_TOOLS_DIR=str(support/'tools'))
-        snippet = "import sys,ssl; sys.path.insert(0,sys.argv[1]); import server,writing_agent,pymupdf,langgraph.checkpoint.sqlite,certifi,latex_project; ssl.create_default_context(cafile=certifi.where()); assert latex_project.compiler()==sys.argv[2]; assert not any('paper-local' in p for p in sys.path); print('PASS: relocated runtime, all backend imports, TLS certificates and external compiler')"
+        snippet = "import sys,ssl; sys.path.insert(0,sys.argv[1]); import server,writing_agent,pymupdf,langgraph.checkpoint.sqlite,certifi,latex_project; ssl.create_default_context(cafile=certifi.where()); assert latex_project.compiler() or latex_project.compiler(latex_project.PDFLATEX_2026); assert not any('paper-local' in p for p in sys.path); print('PASS: relocated runtime, all backend imports, TLS certificates and external compiler')"
         subprocess.run([str(python), '-I', '-B', '-c', snippet, str(code), str(support/'tools/tectonic')], cwd=tmp, env=env, check=True)
+        engine_probe = "import sys,json; sys.path.insert(0,sys.argv[1]); import latex_project as l; d=l.texlive_bin(); print(json.dumps(['pdflatex',str(d/'pdflatex')] if d else ['tectonic',l.compiler()]))"
+        engine_kind, engine_path = json.loads(subprocess.check_output([str(python), '-I', '-B', '-c', engine_probe, str(code)], cwd=tmp, env=env, text=True))
         ready = tmp/'ready.json'
         data = tmp/'data'
         child = subprocess.Popen([str(python), '-I', '-B', str(resource/'serve.py'), str(code), str(ready), str(data)], cwd=tmp, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -69,7 +71,8 @@ with tempfile.TemporaryDirectory(prefix='draft-check-') as tmp:
             project = Path(project)
             (project/'main.tex').write_text(r'\documentclass{article}\begin{document}Draft installation test.\end{document}')
             compile_env = dict(os.environ, TECTONIC_CACHE_DIR=str(support/'tools/tectonic-cache'))
-            result = subprocess.run([str(support/'tools/tectonic'), '--untrusted', 'main.tex'], cwd=project, env=compile_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+            command = [engine_path, '--untrusted', 'main.tex'] if engine_kind == 'tectonic' else [engine_path, '-no-shell-escape', '-interaction=nonstopmode', '-halt-on-error', 'main.tex']
+            result = subprocess.run(command, cwd=project, env=compile_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
             if result.returncode: raise RuntimeError(result.stdout.decode())
             assert (project/'main.pdf').read_bytes().startswith(b'%PDF-')
             print('PASS: external LaTeX compiler creates PDF')

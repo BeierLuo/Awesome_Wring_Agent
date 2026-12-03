@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory(prefix='draft-build-') as staging:
     shutil.copy2(root / 'macos/serve.py', resources / 'serve.py')
     code = resources / 'app'
     code.mkdir()
-    modules = ('server', 'localization', 'agent_files', 'gemini_stream', 'latex_project', 'openai_writer', 'overleaf_sync', 'paper_assistant', 'paper_tools', 'paragraph_selection', 'pdf_text', 'projects', 'preferences', 'style_library', 'style_memory', 'synctex_mapping', 'writing_agent')
+    modules = ('file_lock', 'server', 'claude_writer', 'localization', 'agent_files', 'gemini_stream', 'latex_project', 'openai_writer', 'overleaf_sync', 'paper_assistant', 'paper_tools', 'paragraph_selection', 'pdf_text', 'projects', 'preferences', 'style_library', 'style_memory', 'synctex_mapping', 'writing_agent')
     for module in modules:
         shutil.copy2(root / (module + '.py'), code)
     shutil.copytree(root / 'ui', code / 'ui', ignore=shutil.ignore_patterns('.DS_Store', '__pycache__'))

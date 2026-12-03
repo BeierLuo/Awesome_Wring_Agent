@@ -24,4 +24,26 @@ class PdfTextTests(unittest.TestCase):
     def test_no_text(self):
         with pymupdf.open() as doc:self.assertEqual(page_text(doc.new_page())['blocks'],[])
 
+    def test_links_in_display_coordinates(self):
+        with pymupdf.open() as doc:
+            doc.new_page(width=600,height=800)
+            doc.new_page(width=400,height=700)
+            page=doc[0]
+            rect=pymupdf.Rect(10,30,80,60)
+            page.insert_link({'kind':pymupdf.LINK_GOTO,'from':rect,'page':1,'to':pymupdf.Point(80,200)})
+            page.insert_link({'kind':pymupdf.LINK_URI,'from':rect,'uri':'https://example.org/paper'})
+            page.insert_link({'kind':pymupdf.LINK_URI,'from':rect,'uri':'file:///tmp/example'})
+            # Use the same named destination representation as hyperref citations.
+            doc.xref_set_key(doc.pdf_catalog(),'Names',
+                f'<</Dests <</Names [(cite.paper) [{doc[1].xref} 0 R /XYZ 80 500 null]]>>>>')
+            page.insert_link({'kind':pymupdf.LINK_NAMED,'from':rect,'nameddest':'cite.paper'})
+            page.set_rotation(90)
+            doc[1].set_rotation(90)
+            with pymupdf.open(stream=doc.tobytes()) as saved:
+                links=page_text(saved[0])['links']
+                self.assertEqual(len(links),3)
+                self.assertEqual(links[0],{'rect':[740,10,770,80],'page':2,'x':500/700,'y':80/400})
+                self.assertEqual(links[1]['url'],'https://example.org/paper')
+                self.assertEqual(links[2],links[0])
+
 if __name__=='__main__':unittest.main()

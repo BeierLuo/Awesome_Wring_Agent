@@ -17,23 +17,41 @@ final class DraftApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         let menu = NSMenu()
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "关于 Caret", action: #selector(about), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        addWorkspaceItem(to: appMenu, title: "设置…", control: "settings", key: ",")
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "在 Finder 中显示应用数据", action: #selector(showProject), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "隐藏 Caret", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(withTitle: "退出 Caret", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let appItem = NSMenuItem(); appItem.submenu = appMenu; menu.addItem(appItem)
+        let file = NSMenu(title: "文件")
+        addWorkspaceItem(to: file, title: "新建项目…", control: "new", key: "n")
+        addWorkspaceItem(to: file, title: "导入 LaTeX 文件夹…", control: "import-folder")
+        addWorkspaceItem(to: file, title: "管理历史项目…", control: "manage-projects")
+        addWorkspaceItem(to: file, title: "从文件夹重载", control: "reload-project")
+        file.addItem(.separator())
+        addWorkspaceItem(to: file, title: "导入备份…", control: "import-backup")
+        addWorkspaceItem(to: file, title: "导出完整备份", control: "backup")
+        let fileItem = NSMenuItem(); fileItem.submenu = file; menu.addItem(fileItem)
         let edit = NSMenu(title: "编辑")
         for (title, selector, key) in [("撤销", "undo:", "z"), ("剪切", "cut:", "x"), ("复制", "copy:", "c"), ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")] {
             edit.addItem(withTitle: title, action: Selector(selector), keyEquivalent: key)
         }
         let editItem = NSMenuItem(); editItem.submenu = edit; menu.addItem(editItem)
+        let writing = NSMenu(title: "写作")
+        addWorkspaceItem(to: writing, title: "写作论文库…", control: "library-open")
+        addWorkspaceItem(to: writing, title: "Agent 规则与记忆…", control: "agent-files-open")
+        let writingItem = NSMenuItem(); writingItem.submenu = writing; menu.addItem(writingItem)
         NSApp.mainMenu = menu
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 940), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "Caret"
         window.minSize = NSSize(width: 900, height: 600)
         window.setFrameAutosaveName("DraftMainWindow")
         window.center()
-        web = WKWebView(frame: .zero)
+        let configuration = WKWebViewConfiguration()
+        configuration.applicationNameForUserAgent = "CaretNativeMenu/1"
+        web = WKWebView(frame: .zero, configuration: configuration)
         web.navigationDelegate = self; web.uiDelegate = self
         window.contentView = web
         web.loadHTMLString("<body style='background:#ffffff;font:20px system-ui;padding:60px;color:#444'>正在启动 Caret…</body>", baseURL: nil)
@@ -56,6 +74,25 @@ final class DraftApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
                 } else { self.startServer() }
             }
         }.resume()
+    }
+
+    private func addWorkspaceItem(to menu: NSMenu, title: String, control: String, key: String = "") {
+        let item = menu.addItem(withTitle: title, action: #selector(runWorkspaceCommand(_:)), keyEquivalent: key)
+        item.target = self
+        item.representedObject = control
+    }
+
+    @objc private func runWorkspaceCommand(_ item: NSMenuItem) {
+        guard let id = item.representedObject as? String, let url = web?.url,
+              let base = baseURL, url.scheme == base.scheme, url.host == base.host, url.port == base.port,
+              ["/", "/en/", "/en"].contains(url.path) || url.path.isEmpty else { return }
+        window.makeKeyAndOrderFront(nil)
+        web.evaluateJavaScript("""
+            (() => {
+                const button = document.getElementById('\(id)');
+                if (button && !button.disabled && !document.querySelector('dialog[open]')) button.click();
+            })()
+            """, completionHandler: nil)
     }
 
     func startServer() {
@@ -143,7 +180,10 @@ final class DraftApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         if (error as NSError).code != NSURLErrorCancelled { fail("导出失败：\(error.localizedDescription)") }
     }
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
-        let panel = NSOpenPanel(); panel.allowsMultipleSelection = parameters.allowsMultipleSelection; panel.canChooseDirectories = parameters.allowsDirectories
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection && !parameters.allowsDirectories
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.canChooseFiles = !parameters.allowsDirectories
         panel.beginSheetModal(for: window) { completionHandler($0 == .OK ? panel.urls : nil) }
     }
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {

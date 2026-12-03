@@ -1,6 +1,6 @@
 """Local LaTeX sources, bounded ZIP import, source-backed sections and isolated builds."""
 import base64, copy, hashlib, io, json, os, posixpath, re, shutil, signal, stat, subprocess, sys, tempfile, time, uuid, zipfile
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from datetime import datetime, timezone
 
 BASE=Path(__file__).resolve().parent
@@ -18,18 +18,19 @@ def write(path,data):
     tmp.write_bytes(data if isinstance(data,bytes) else data.encode('utf-8'));tmp.replace(path)
 def path_name(name):
     if not isinstance(name,str) or not name or len(name)>300 or '\\' in name or ':' in name or any(ord(c)<32 for c in name):raise ValueError('项目文件路径无效')
+    if sys.platform=='win32' and any(PureWindowsPath(x).is_reserved() or x.endswith((' ','.')) or any(c in x for c in '<>"|?*') for x in name.split('/')):raise ValueError('项目文件名不兼容 Windows')
     p=PurePosixPath(name)
     if p.is_absolute() or any(x in {'..','.'} or x.startswith('.') for x in name.split('/')):raise ValueError('项目文件必须位于项目目录内')
     if p.suffix.lower() not in ALLOWED:raise ValueError('不支持的项目文件类型：'+name)
     return p.as_posix()
-def source_path(folder,name):
-    name=path_name(name);root=folder/'latex';p=root/name
+def source_path(folder,name,*,directory='latex'):
+    name=path_name(name);root=folder/directory;p=root/name
     if root.is_symlink() or any(q.is_symlink() for q in [p,*p.parents] if q!=folder.parent):raise ValueError('项目中不支持符号链接')
     if not p.resolve().is_relative_to(root.resolve()):raise ValueError('项目路径越界')
     return p
 
-def unzip(raw,skipped=None):
-    if not 0<len(raw)<=MAX_ZIP:raise ValueError('ZIP 最大支持40 MB')
+def unzip(raw,skipped=None,*,strip_root=True):
+    if not raw or (strip_root and len(raw)>MAX_ZIP):raise ValueError('ZIP 最大支持40 MB')
     result={};seen=set();total=0
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
@@ -57,7 +58,7 @@ def unzip(raw,skipped=None):
                 result[name]=data
     except (zipfile.BadZipFile,RuntimeError,NotImplementedError):raise ValueError('无法读取 ZIP，请检查文件是否完整或加密') from None
     # Preserve internal project paths, but remove a single enclosing export directory.
-    while result and all('/' in n for n in result) and len({n.split('/')[0] for n in result})==1:
+    while strip_root and result and all('/' in n for n in result) and len({n.split('/')[0] for n in result})==1:
         result={n.split('/',1)[1]:v for n,v in result.items()}
     if not any(n.lower().endswith('.tex') for n in result):raise ValueError('ZIP 中没有 .tex 源文件')
     for name,data in result.items():
@@ -121,6 +122,14 @@ def files(folder):
         if len(result)>2000:raise ValueError('项目文件过多')
     return result
 
+PDFLATEX_2026='pdflatex-2026'
+
+def build_hash(hashes,meta):
+    inputs={'files':hashes,'main':meta['main']}
+    if meta.get('compiler','tectonic')!='tectonic':
+        inputs['compiler']=meta['compiler']
+    return digest(json.dumps(inputs,sort_keys=True).encode())
+
 def refresh(folder,state,force=False):
     data=files(folder);hashes={n:digest(v) for n,v in data.items()};meta=state['latex']
     if not force and meta.get('hashes')==hashes and meta.get('parserVersion')==2:return False
@@ -165,11 +174,46 @@ def refresh(folder,state,force=False):
     if removed:write(folder/'.latex/archive'/f'{uuid.uuid4().hex}.json',json.dumps(removed,ensure_ascii=False))
     selected_id=state['sections'][state['selected']]['id'] if 0<=state.get('selected',-1)<len(state['sections']) else None
     state['sections']=sections;state['selected']=next((i for i,s in enumerate(sections) if s['id']==selected_id),-1)
-    meta.update(parserVersion=2,hashes=hashes,files=[{'path':n,'size':len(v),'editable':Path(n).suffix.lower() in TEXT_EXT,'sha256':hashes[n]} for n,v in data.items()],mains=candidates or texfiles,sourceHash=digest(json.dumps({'files':hashes,'main':meta['main']},sort_keys=True).encode()))
+    meta.update(parserVersion=2,hashes=hashes,files=[{'path':n,'size':len(v),'editable':Path(n).suffix.lower() in TEXT_EXT,'sha256':hashes[n]} for n,v in data.items()],mains=candidates or texfiles,sourceHash=build_hash(hashes,meta))
     return True
 
-def import_project(root,raw,name):
-    skipped=[];data=unzip(raw,skipped);wid=str(uuid.uuid4());folder=root/wid
+def folder_archive(entries):
+    """Normalize a browser directory selection through the same ZIP import path."""
+    if not isinstance(entries,list) or not 0<len(entries)<=2000:raise ValueError('项目文件过多或为空')
+    output=io.BytesIO();total=0;seen=set()
+    with zipfile.ZipFile(output,'w',zipfile.ZIP_STORED) as archive:
+        for entry in entries:
+            if not isinstance(entry,dict) or not isinstance(entry.get('data'),str):raise ValueError('项目文件无效')
+            path=entry.get('path')
+            if not isinstance(path,str) or not path or len(path)>300 or any(ord(c)<32 for c in path) or any(p in ('','.','..') for p in path.split('/')) or any(c in path for c in ('\\',':','\0')):
+                raise ValueError('项目文件路径无效')
+            if any(p.startswith('.') for p in path.split('/')):continue
+            if path.casefold() in seen:raise ValueError('ZIP 包含重复文件路径')
+            seen.add(path.casefold())
+            data=base64.b64decode(entry['data'],validate=True);total+=len(data)
+            if len(data)>MAX_FILE or total>MAX_ZIP:raise ValueError('文件夹导入上限为 2000 个文件、每个 25 MB、合计 40 MB。')
+            archive.writestr(path,data)
+    return output.getvalue()
+
+def asset_data(folder,state,name,archived=False):
+    if archived:
+        if name not in state['latex'].get('skipped',[]):raise ValueError('项目文件路径无效')
+        original=folder/'.latex/original.zip'
+        if original.is_symlink() or original.parent.is_symlink():raise ValueError('项目中不支持符号链接')
+        try:
+            with zipfile.ZipFile(original) as archive:
+                item=archive.getinfo(name)
+                if item.file_size>MAX_FILE:raise ValueError('本地项目文件超出大小限制')
+                return archive.read(item)
+        except (KeyError,zipfile.BadZipFile,RuntimeError,NotImplementedError) as error:
+            raise ValueError('无法读取 ZIP，请检查文件是否完整或加密') from error
+    file=source_path(folder,name)
+    if name not in state['latex']['hashes'] or not file.is_file():raise ValueError('项目文件路径无效')
+    if file.stat().st_size>MAX_FILE:raise ValueError('本地项目文件超出大小限制')
+    return file.read_bytes()
+
+def import_project(root,raw,name,*,strip_root=True):
+    skipped=[];data=unzip(raw,skipped,strip_root=strip_root);wid=str(uuid.uuid4());folder=root/wid
     state={'format':'paper-local-v1','id':wid,'name':Path(name or 'LaTeX project.zip').stem,'revision':1,'created':now(),'updated':now(),'sections':[],'general':{'chat':[],'input':''},'selected':-1,'pdfName':'','latex':{'main':'','hashes':{},'compiler':'tectonic','skipped':skipped}}
     try:
         for n,content in data.items():write(source_path(folder,n),content)
@@ -206,16 +250,24 @@ def apply_sections(folder,current,incoming):
             incoming.clear();incoming.update(original)
             raise
 
+class SourceFileChanged(ValueError):
+    """The editor's base no longer matches the file on disk."""
+
+
 def edit_file(folder,state,name,text,expected):
     p=source_path(folder,name)
-    if p.suffix.lower() not in TEXT_EXT or not isinstance(text,str) or len(text.encode())>2*1024*1024:raise ValueError('仅可编辑2 MB以内的文本源文件')
+    if p.suffix.lower() not in TEXT_EXT or not isinstance(text,str):raise ValueError('仅可编辑2 MB以内的文本源文件')
+    data=text.encode('utf-8')
+    if len(data)>2*1024*1024:raise ValueError('仅可编辑2 MB以内的文本源文件')
     raw=p.read_bytes()
-    if digest(raw)!=expected:raise ValueError('文件已被修改，请重新打开该文件')
+    if raw==data:return digest(raw)
+    if digest(raw)!=expected:raise SourceFileChanged('文件已被修改，请对照最新源码后保存。')
     original=copy.deepcopy(state)
-    text.encode('utf-8');write(folder/'.latex/history'/uuid.uuid4().hex/name,raw);write(p,text)
+    write(folder/'.latex/history'/uuid.uuid4().hex/name,raw);write(p,data)
     try:refresh(folder,state,True)
     except Exception:
         write(p,raw);state.clear();state.update(original);raise
+    return digest(data)
 
 def export_zip(folder):
     result=io.BytesIO()
@@ -223,29 +275,62 @@ def export_zip(folder):
         for n,raw in files(folder).items():z.writestr(n,raw)
     return result.getvalue()
 
-def compiler():
+def texlive_bin():
+    roots=[Path('/usr/local/texlive/2026/bin'),Path('/usr/local/texlive/2026basic/bin')]
+    candidates=[p for root in roots for p in sorted(root.glob('*-darwin'))]
+    candidates.append(Path('/Library/TeX/texbin'))
+    active=shutil.which('pdflatex')
+    if active:candidates.append(Path(active).parent)
+    for directory in dict.fromkeys(p.resolve() for p in candidates):
+        if not all(os.access(directory/tool,os.X_OK) for tool in ('pdflatex','latexmk','bibtex')):continue
+        try:
+            version=subprocess.run([str(directory/'pdflatex'),'--version'],capture_output=True,timeout=4,check=True).stdout
+        except (OSError,subprocess.SubprocessError):continue
+        if b'TeX Live 2026' in version:return directory
+
+def compiler(name='tectonic'):
+    if name==PDFLATEX_2026:
+        directory=texlive_bin()
+        return str(directory/'latexmk') if directory else None
+    if name!='tectonic':raise ValueError('未知 LaTeX 编译器')
     bundled=Path(os.environ.get('DRAFT_TOOLS_DIR',str(BASE/'.tools')))/'tectonic'
     return str(bundled) if bundled.is_file() else shutil.which('tectonic')
 
 def compile_project(folder,state,timeout=240,source_data=None):
-    engine=compiler()
-    if not engine:raise ValueError('未找到 Tectonic 编译器，请先安装 Tectonic 后重试')
+    if sys.platform=='win32':raise ValueError('Windows 测试版暂不支持本地 LaTeX 编译；可编辑源码、导出 ZIP 后在 Overleaf 编译，或导入 PDF 进行写作。')
+    name=state['latex'].get('compiler','tectonic')
+    engine=compiler(name)
+    if not engine:
+        if name==PDFLATEX_2026:raise ValueError('需要 TeX Live 2026 的 pdfLaTeX、latexmk 和 BibTeX。请安装 MacTeX 2026 后重新编译。')
+        raise ValueError('未找到 Tectonic 编译器，请先安装 Tectonic 后重试')
     raw=source_data if source_data is not None else files(folder);main=state['latex']['main']
-    actual_hash=digest(json.dumps({'files':{n:digest(v) for n,v in raw.items()},'main':main},sort_keys=True).encode())
+    actual_hash=build_hash({n:digest(v) for n,v in raw.items()},state['latex'])
     if main not in raw or not main.endswith('.tex'):raise ValueError('请选择有效主 .tex 文件')
     runid=uuid.uuid4().hex;build=folder/'.latex/builds'/runid;src=build/'source';out=build/'output';out.mkdir(parents=True)
     for n,data in raw.items():write(src/n,data)
-    cache=Path(os.environ.get('DRAFT_TOOLS_DIR',str(BASE/'.tools')))/'tectonic-cache';cache.mkdir(parents=True,exist_ok=True)
     env={k:v for k,v in os.environ.items() if k in {'PATH','LANG','LC_ALL','SYSTEMROOT'}}
-    env.update(TECTONIC_CACHE_DIR=str(cache.resolve()),TECTONIC_UNTRUSTED_MODE='1',TMPDIR=str(build.resolve()))
-    command=[engine,'-X','compile','--untrusted','--keep-logs','--synctex','--outdir',str(out.resolve()),main]
+    env['TMPDIR']=str(build.resolve())
+    read_tools=[Path(engine).parent]
+    writable=[build]
+    if name==PDFLATEX_2026:
+        bindir=Path(engine).parent
+        if bindir.parent.name=='bin':read_tools.append(bindir.parent.parent)
+        env.update(PATH=str(bindir)+':/usr/bin:/bin',HOME=str(build.resolve()),openin_any='p',openout_any='p')
+        command=[engine,'-norc','-pdf','-pdflatex=pdflatex -no-shell-escape %O %S','-interaction=nonstopmode','-halt-on-error','-synctex=1',
+                 '-outdir='+str(out.resolve()),'./'+main]
+    else:
+        cache=Path(os.environ.get('DRAFT_TOOLS_DIR',str(BASE/'.tools')))/'tectonic-cache'
+        cache.mkdir(parents=True,exist_ok=True);writable.append(cache)
+        env.update(TECTONIC_CACHE_DIR=str(cache.resolve()),TECTONIC_UNTRUSTED_MODE='1')
+        command=[engine,'-X','compile','--untrusted','--keep-logs','--synctex','--outdir',str(out.resolve()),main]
     if sys.platform=='darwin' and Path('/usr/bin/sandbox-exec').exists():
         def q(p):return json.dumps(str(Path(p).resolve()))
-        read_paths=['/System','/usr','/bin','/sbin','/Library','/opt/homebrew','/private/etc','/private/var/db','/dev',src,out,Path(engine).parent,cache,build]
-        profile='(version 1)(deny default)(allow file-read-data (literal "/"))(allow file-read-metadata)(allow file-map-executable)(allow process*)(allow sysctl-read)(allow mach-lookup)(allow network-outbound)'+''.join('(allow file-read* (subpath '+q(p)+'))' for p in read_paths)+''.join('(allow file-write* (subpath '+q(p)+'))' for p in [build,cache])+'(allow file-write* (literal "/dev/null"))'
+        read_paths=['/System','/usr','/bin','/sbin','/Library','/opt/homebrew','/private/etc','/private/var/db','/dev',*read_tools,*writable]
+        network='(allow network-outbound)' if name=='tectonic' else ''
+        profile='(version 1)(deny default)(allow file-read-data (literal "/"))(allow file-read-metadata)(allow file-map-executable)(allow process*)(allow sysctl-read)(allow mach-lookup)'+network+''.join('(allow file-read* (subpath '+q(p)+'))' for p in read_paths)+''.join('(allow file-write* (subpath '+q(p)+'))' for p in writable)+'(allow file-write* (literal "/dev/null"))'
         policy=build/'compile.sb';write(policy,profile)
         command=['/usr/bin/sandbox-exec','-f',str(policy.resolve()),*command]
-    elif sys.platform!='darwin':
+    elif sys.platform!='darwin' or name==PDFLATEX_2026:
         raise ValueError('此版本的隔离编译支持 macOS；源码编辑与 ZIP 导出仍可使用')
     logpath=build/'compiler.log';timed_out=False
     with logpath.open('wb') as log:
@@ -261,7 +346,7 @@ def compile_project(folder,state,timeout=240,source_data=None):
         mapping=synctex_mapping.read_mapping(sync,src,{n for n in raw if Path(n).suffix.lower() in TEXT_EXT}) if sync.exists() else {}
         write(build/'source-map.json',json.dumps(mapping))
         write(folder/'.latex/compiled.pdf',pdf.read_bytes())
-    result={'ok':ok,'runId':runid,'sourceHash':actual_hash,'main':main,'compiler':'tectonic','exitCode':code,'at':now(),'log':log,'error':'编译超时，请检查日志后重试' if timed_out else ('编译器退出：'+str(code) if not ok else None)}
+    result={'ok':ok,'runId':runid,'sourceHash':actual_hash,'main':main,'compiler':name,'exitCode':code,'at':now(),'log':log,'error':'编译超时，请检查日志后重试' if timed_out else ('编译器退出：'+str(code) if not ok else None)}
     write(folder/'.latex/last-build.json',json.dumps(result,ensure_ascii=False))
     if ok:write(folder/'.latex/pdf-build.json',json.dumps({k:v for k,v in result.items() if k!='log'},ensure_ascii=False))
     # Keep only recent disposable build snapshots; sources and source history remain intact.
@@ -279,19 +364,31 @@ def build_status(folder,state):
     return {'compiled':compiled,'lastBuild':latest,'stale':bool(compiled and compiled['sourceHash']!=state['latex']['sourceHash'])}
 
 
-def inverse_search(folder,state,run_id,page,x,y):
+def inverse_search(folder,state,run_id,page,x,y,*,for_navigation=False):
     import synctex_mapping
     compiled=build_status(folder,state)['compiled']
     if not compiled or compiled['runId']!=run_id:
         raise ValueError('PDF 已更新，请等待预览刷新后重试')
-    refresh(folder,state)
-    if compiled['sourceHash']!=state['latex']['sourceHash']:
-        raise ValueError('源码已修改，请重新编译后定位')
-    mapping=folder/'.latex/builds'/compiled['runId']/'source-map.json'
+    def require_matching_source():
+        refresh(folder,state)
+        if compiled['sourceHash']!=state['latex']['sourceHash']:
+            raise ValueError('源码已修改，请重新编译后定位')
+    if not for_navigation:require_matching_source()
+    build=folder/'.latex/builds'/compiled['runId']
+    mapping=build/'source-map.json'
     if not mapping.exists():raise ValueError('请重新编译一次，以启用 PDF 双击定位')
     result=synctex_mapping.locate(json.loads(mapping.read_text()),page,x,y)
     file=source_path(folder,result['path'])
     if file.suffix.lower() not in TEXT_EXT or file.stat().st_size>2*1024*1024:
         raise ValueError('定位的文件不可编辑')
-    result.update(runId=run_id,sha256=digest(file.read_bytes()))
+    raw=file.read_bytes()
+    snapshot=source_path(build,result['path'],directory='source') if for_navigation else None
+    if snapshot and snapshot.is_file():
+        if snapshot.stat().st_size>2*1024*1024:raise ValueError('定位的文件不可编辑')
+        original=snapshot.read_bytes()
+        if original!=raw:result['compiledText']=original.decode('utf-8')
+    elif for_navigation:
+        # Older builds without a source snapshot only support an exact match.
+        require_matching_source()
+    result.update(runId=run_id,sha256=digest(raw))
     return result

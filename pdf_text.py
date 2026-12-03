@@ -1,5 +1,34 @@
-"""Small, page-local text layers for the raster PDF preview."""
+"""Page-local text and link layers for the raster PDF preview."""
+import math
 import pymupdf
+
+
+def page_links(page):
+    document = page.parent
+    links = []
+    link = page.first_link
+    while link:
+        uri = link.uri or ''
+        rect = link.rect & page.rect
+        link = link.next
+        if rect.is_empty:
+            continue
+        if uri.startswith('#'):
+            # MuPDF resolves both explicit page destinations and LaTeX named
+            # destinations into the displayed (cropped, rotated) page space.
+            index, x, y = document.resolve_link(uri)
+            if not 0 <= index < len(document):
+                continue
+            size = document[index].rect
+            target = {'page': index + 1,
+                      'x': x / size.width if math.isfinite(x) and size.width else 0,
+                      'y': y / size.height if math.isfinite(y) and size.height else 0}
+        elif uri.lower().startswith(('https://', 'http://', 'mailto:')):
+            target = {'url': uri}
+        else:
+            continue
+        links.append({'rect': list(rect), **target})
+    return links
 
 
 def page_text(page):
@@ -19,4 +48,4 @@ def page_text(page):
                     chars.append([char['c'],*[round(v,4) for v in rect]])
             if chars:lines.append(chars)
         if lines:blocks.append(lines)
-    return {'width':page.rect.width,'height':page.rect.height,'blocks':blocks}
+    return {'width':page.rect.width,'height':page.rect.height,'blocks':blocks,'links':page_links(page)}

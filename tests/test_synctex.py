@@ -42,6 +42,30 @@ Postamble:
                 with self.assertRaises(ValueError):sync.locate(mapping,1,x,0)
             with self.assertRaises(ValueError):sync.locate(mapping,2,75,96)
 
+    def test_navigation_after_save_uses_the_compiled_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive=io.BytesIO()
+            original='First line\r\nPDF target\r\n'
+            with zipfile.ZipFile(archive,'w') as z:
+                z.writestr('main.tex','\\documentclass{article}\n\\begin{document}\n\\input{body}\n\\end{document}')
+                z.writestr('body.tex',original)
+            folder,state=latex.import_project(Path(tmp).resolve(),archive.getvalue(),'navigation.zip')
+            build=folder/'.latex/builds/test'
+            latex.write(folder/'.latex/pdf-build.json',json.dumps({'runId':'test','sourceHash':state['latex']['sourceHash']}))
+            latex.write(build/'source-map.json',json.dumps({'1':[['body.tex',2,0,0,0,20,12,False]]}))
+            latex.write(build/'source/body.tex',original)
+            def locate(**kwargs):
+                return latex.inverse_search(folder,state,'test',1,5,5,**kwargs)
+            self.assertNotIn('compiledText',locate(for_navigation=True))
+            updated='Inserted\r\n'+original
+            latex.write(folder/'latex/body.tex',updated)
+            hit=locate(for_navigation=True)
+            self.assertEqual((hit['path'],hit['line'],hit['compiledText']),('body.tex',2,original))
+            self.assertEqual(hit['sha256'],latex.digest(updated.encode()))
+            with self.assertRaisesRegex(ValueError,'重新编译'):locate()
+            (build/'source/body.tex').unlink()
+            with self.assertRaisesRegex(ValueError,'重新编译'):locate(for_navigation=True)
+
     def test_real_two_column_and_cross_page_passages(self):
         if not latex.compiler():self.skipTest('Tectonic is unavailable')
         import paragraph_selection

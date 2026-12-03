@@ -76,9 +76,25 @@ class HTTPTests(unittest.TestCase):
         payload['revision']=current['revision']
         payload['text']='stale overwrite'
         code,data=self.post('/api/latex/file',payload,headers)
-        self.assertEqual(code,400,data)
-        self.assertIn('文件已被修改',data)
+        self.assertEqual(code,409,data)
+        self.assertEqual(json.loads(data)['code'],'source_changed')
         self.assertIn('Edited abstract',(folder/'latex/main.tex').read_text())
+
+        # Reconcile against the latest file, preserving the concurrent edit and its history.
+        path='/api/latex/file?workspaceId='+state['id']+'&path=main.tex'
+        with urllib.request.urlopen('http://127.0.0.1:'+str(self.server.server_port)+path) as reply:
+            latest=json.load(reply)
+        payload.update(text=latest['text'].replace('Edited abstract','Edited and merged abstract'),sha256=latest['sha256'])
+        code,data=self.post('/api/latex/file',payload,headers)
+        self.assertEqual(code,200,data)
+        self.assertEqual((folder/'latex/main.tex').read_text(),payload['text'])
+        versions=json.loads(data)['state']['sections'][0]['versions']
+        self.assertIn('Edited abstract',versions[-2]['text'])
+        self.assertIn('Edited and merged abstract',versions[-1]['text'])
+        self.assertEqual(json.loads(data)['sha256'],latex.digest(payload['text'].encode()))
+        code,data=self.post('/api/latex/file',payload,headers)
+        self.assertEqual(code,200,data)
+        self.assertEqual(json.loads(data)['state']['sections'][0]['versions'],versions)
 
     def test_stream_failure_reports_code_and_saves_safe_diagnostic(self):
         import gemini_stream

@@ -4,21 +4,49 @@
   const main=document.querySelector('main'),sidebar=document.querySelector('aside');
   const top=$('workspace-topbar'),tabs=$('workspace-tabs'),pane=$('pdf-pane'),divider=$('pdf-divider');
   const originalHeader=main.querySelector('header');
-  document.body.prepend(top);document.body.classList.add('split-workspace');
+  const rail=$('workspace-rail');document.body.prepend(rail);document.body.classList.add('split-workspace');
   $('workspace-project').append($('project-picker'));
   $('workspace-save').append($('save-indicator'));
   $('workspace-language').append($('language-switch'));
-  top.insertBefore($('export'),$('workspace-language'));
-  $('export').classList.add('topbar-export');
+  $('rail-actions').append($('export'),$('workspace-language'));
   sidebar.querySelector('.brand').remove();sidebar.querySelector('label[for="project-picker"]').hidden=true;
   originalHeader.classList.add('writing-header');main.prepend(tabs);main.append($('source-pane'));
   main.after(divider,pane);
   sidebar.prepend($('sections-panel'));
   const projectTools=document.createElement('details');projectTools.id='workspace-tools';
-  const toolsTitle=document.createElement('summary');toolsTitle.textContent='项目与设置';projectTools.append(toolsTitle);
+  const nativeMenu=navigator.userAgent.includes('CaretNativeMenu/1');
+  if(nativeMenu)projectTools.classList.add('native-menus');
+  const toolsTitle=document.createElement('summary');toolsTitle.textContent=nativeMenu?'论文文件':'项目与设置';projectTools.append(toolsTitle);
   const excluded=new Set([$('sections-panel')]);
   for(const node of [...sidebar.children])if(!excluded.has(node))projectTools.append(node);
-  sidebar.append(projectTools);
+  sidebar.append(projectTools);sidebar.prepend($('project-nav'));
+  projectTools.append($('import-folder'),$('folder-files'));
+  bindFolderImport();
+  sidebar.prepend(top);projectTools.before($('workspace-save'));
+  const home=$('workspace-home'),more=$('rail-more'),toggleSidebar=$('rail-sidebar');
+  home.replaceChildren(home.querySelector('img'));home.title='Caret';home.setAttribute('aria-label','Caret');rail.prepend(home);
+  // Keep the original buttons so menu commands, disabled states and dialogs share one action.
+  function railIcon(control,label,d){
+    const ns='http://www.w3.org/2000/svg',icon=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path');
+    icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('aria-hidden','true');path.setAttribute('d',d);
+    icon.append(path);control.replaceChildren(icon);control.title=label;control.setAttribute('aria-label',label);
+  }
+  railIcon(toggleSidebar,'项目侧栏','M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z M9 4v16');
+  railIcon($('library-open'),'写作论文库','M3 5q5-2 9 1 4-3 9-1v14q-5-2-9 1-4-3-9-1z M12 6v14');
+  railIcon($('manage-projects'),'历史项目','M3 10a9 9 0 1 1 1.4 7 M3 5v5h5 M12 7v5l3 2');
+  railIcon(more.querySelector('summary'),'更多操作','M5 12h.1 M12 12h.1 M19 12h.1');
+  railIcon($('settings'),'设置','M4 7h7m5 0h4 M4 17h3m5 0h8 M11 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0 M7 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0');
+  more.before($('library-open'),$('manage-projects'));rail.append($('settings'));
+  toggleSidebar.onclick=()=>{
+    const collapsed=document.body.classList.toggle('sidebar-collapsed');
+    toggleSidebar.setAttribute('aria-expanded',String(!collapsed));more.open=false;
+  };
+  document.addEventListener('click',event=>{
+    if(more.open&&(!more.contains(event.target)||event.target.closest('#rail-actions button')))more.open=false;
+  });
+  more.addEventListener('keydown',event=>{
+    if(more.open&&event.key==='Escape'){event.preventDefault();more.open=false;more.querySelector('summary').focus();}
+  });
   const sidebarGrip=document.createElement('div');sidebarGrip.id='sidebar-resize';sidebarGrip.tabIndex=0;
   sidebarGrip.setAttribute('role','separator');sidebarGrip.setAttribute('aria-orientation','vertical');
   sidebar.id='workspace-sidebar';sidebarGrip.setAttribute('aria-controls',sidebar.id);
@@ -67,8 +95,10 @@
   for(const id of ['latex-file-picker','latex-file-meta','latex-source','latex-file-save','latex-file-status'])$('source-fields').append($(id));
   $('latex-source').rows=20;
   let mode='assistant',workspace=null,previewKey='',loadingKey='',generation=0,sourceGeneration=0;
-  let pageCount=0,zoom=1,fitMode='page',previewVisible=true,sourceLoading=false,sourceWorkspace=null,sourceHash=null,observer=null;
+  let pageCount=0,zoom=1,fitMode='page',previewVisible=true,sourceLoading=false,sourceWorkspace=null,observer=null;
   const source=$('latex-source'),scroller=$('pdf-scroll');
+  const browser=bindProjectBrowser(chooseFile);
+  const refreshHighlight=bindLatexHighlight(source);
   const prompt=$('prompt'),compose=main.querySelector('.compose-area');
   // The selected label determines the width, not the longest menu option.
   for(const id of ['composer-model','composer-effort']){
@@ -85,11 +115,12 @@
   const passageCard=document.createElement('div');passageCard.id='passage-target';passageCard.hidden=true;
   const passageLabel=document.createElement('strong'),passageClear=document.createElement('button');
   passageClear.type='button';passageClear.textContent='取消选择';
+  passageClear.title=passageClear.textContent+' (Esc)';passageClear.setAttribute('aria-keyshortcuts','Escape');
   const passageDetails=document.createElement('details'),passageSummary=document.createElement('summary'),passageSource=document.createElement('pre');
   passageSummary.textContent='查看选中 TeX';passageDetails.append(passageSummary,passageSource);passageCard.append(passageLabel,passageClear,passageDetails);compose.prepend(passageCard);
   const selectionAction=document.createElement('button');selectionAction.id='pdf-edit-selection';selectionAction.type='button';selectionAction.textContent='修改这一段落';selectionAction.hidden=true;
   document.body.append(selectionAction);
-  let passageCandidate=null,passagePending=false,highlightRequestKey='';
+  let passageCandidate=null,passagePending=null,highlightRequestKey='';
   // Paint opaque row shapes in one translucent layer: intersections never darken.
   function passageRows(boxes){
     const rows=[];
@@ -107,13 +138,20 @@
     const box=document.createElement('span');box.className=className;
     Object.assign(box.style,{left:r[1]+'%',top:r[2]+'%',width:r[3]+'%',height:r[4]+'%'});return box;
   });}
-  function paintLiveSelection(){
+  function pdfSelectionRange(){
     const selection=window.getSelection(),pages=$('pdf-pages');
     const range=selection?.rangeCount&&!selection.isCollapsed?selection.getRangeAt(0):null;
-    const valid=range&&pages.contains(range.startContainer)&&pages.contains(range.endContainer);
-    for(const sheet of pages.children){
+    return range&&pages.contains(range.startContainer)&&pages.contains(range.endContainer)?range:null;
+  }
+  function paintLiveSelection(){
+    const range=pdfSelectionRange();
+    if(!range){
+      for(const layer of $('pdf-pages').querySelectorAll('.pdf-selection-layer'))layer.remove();
+      return;
+    }
+    for(const sheet of $('pdf-pages').children){
       let layer=sheet.querySelector('.pdf-selection-layer');
-      const glyphs=valid?[...sheet.querySelectorAll('.pdf-text-char')].filter(g=>range.intersectsNode(g)):[];
+      const glyphs=range?[...sheet.querySelectorAll('.pdf-text-char')].filter(g=>range.intersectsNode(g)):[];
       if(!glyphs.length){layer?.remove();continue;}
       const rows=highlightRows(glyphs.map(glyphBox)),key=JSON.stringify(rows);
       if(layer?.dataset.boxes===key)continue;
@@ -180,26 +218,35 @@
   }
   scroller.addEventListener('scroll',positionPassageAction);window.addEventListener('resize',positionPassageAction);
   document.addEventListener('pointerdown',e=>{if(!scroller.contains(e.target)&&!selectionAction.contains(e.target))hidePassageAction();});
-  document.addEventListener('keydown',e=>{if(e.key==='Escape')hidePassageAction();});
+  document.addEventListener('keydown',event=>{
+    if(event.key!=='Escape'||event.defaultPrevented||event.repeat||event.isComposing||event.keyCode===229||document.querySelector('dialog[open]'))return;
+    if(!passageCandidate&&!passagePending&&!pdfSelectionRange()&&(busy||!selected()?.paragraphTarget))return;
+    event.preventDefault();void clearPassage();
+  });
 
   function renderPassage(){
     const s=selected(),focus=s?.paragraphTarget;passageCard.hidden=!focus;
     paintPassage();void refreshPassageHighlight();
-    passageClear.disabled=busy;selectionAction.disabled=busy||passagePending;
+    passageClear.disabled=busy;selectionAction.disabled=busy||!!passagePending;
     if(!focus)return;
     let valid=true;try{W.selectionRequest(s);}catch{valid=false;}
     passageLabel.textContent=valid?'已选段落 · 后续提问默认针对这一段':'选中段落已变化 · 请重新选择或取消';
     passageSource.textContent=(s.source_file||'')+'\n\n'+focus.text;
     passageCard.dataset.stale=String(!valid);
   }
-  passageClear.onclick=async()=>{if(busy)return;delete selected().paragraphTarget;highlightRequestKey='';hidePassageAction();renderPassage();await persist();};
+  async function clearPassage(){
+    passagePending=null;hidePassageAction();
+    if(pdfSelectionRange()){window.getSelection().removeAllRanges();paintLiveSelection();}
+    const section=selected();
+    if(busy||!section?.paragraphTarget){renderPassage();return;}
+    delete section.paragraphTarget;highlightRequestKey='';renderPassage();await persist();
+  }
+  passageClear.onclick=clearPassage;
   function capturePassage(){
     paintLiveSelection();
     if(busy||passagePending)return;
-    const selection=window.getSelection(),pages=$('pdf-pages');passageCandidate=null;selectionAction.hidden=true;
-    if(!selection?.rangeCount||selection.isCollapsed)return;
-    const range=selection.getRangeAt(0);
-    if(!pages.contains(range.startContainer)||!pages.contains(range.endContainer))return;
+    const range=pdfSelectionRange(),pages=$('pdf-pages');passageCandidate=null;selectionAction.hidden=true;
+    if(!range)return;
     const points=[],glyphs=[];
     for(const row of pages.querySelectorAll('.pdf-text-line')){
       const chars=[...row.querySelectorAll('.pdf-text-char')].filter(g=>range.intersectsNode(g));
@@ -215,12 +262,12 @@
   selectionAction.onclick=async()=>{
     const candidate=passageCandidate;
     if(!candidate||busy||passagePending||candidate.id!==project?.id)return;
-    if(fileDirty()||latexInfo?.compiled?.sourceHash!==project.latex.sourceHash){feedback('请先保存源码并重新编译，再选择段落。');return;}
-    passagePending=true;renderPassage();feedback('');
+    if(hasSourceEdits()||latexInfo?.compiled?.sourceHash!==project.latex.sourceHash){feedback('请先保存源码并重新编译，再选择段落。');return;}
+    passagePending=candidate;renderPassage();feedback('');
     try{
       const result=await localAPI('/api/latex/selection?'+new URLSearchParams({workspaceId:candidate.id,v:candidate.runId,points:JSON.stringify(candidate.points)}));
-      if(busy||project?.id!==candidate.id||latexInfo?.compiled?.runId!==candidate.runId)return;
-      if(fileDirty()||latexInfo?.compiled?.sourceHash!==project.latex.sourceHash)throw new Error('请先保存源码并重新编译，再选择段落。');
+      if(passagePending!==candidate||busy||project?.id!==candidate.id||latexInfo?.compiled?.runId!==candidate.runId)return;
+      if(hasSourceEdits()||latexInfo?.compiled?.sourceHash!==project.latex.sourceHash)throw new Error('请先保存源码并重新编译，再选择段落。');
       const index=sections.findIndex(s=>s.id===result.sectionId),s=sections[index];
       if(!s||s.versions.at(-1)?.id!==result.version)throw new Error('稿件版本已变化，请重新载入后选择段落。');
       const chars=Array.from(s.text),start=chars.slice(0,result.start).join('').length,end=chars.slice(0,result.end).join('').length;
@@ -232,8 +279,8 @@
       highlightRequestKey='';
       setMode('assistant');renderSections();renderChat({latest:true});renderPassage();window.getSelection()?.removeAllRanges();paintLiveSelection();prompt.focus({preventScroll:true});selectionAction.hidden=true;passageCandidate=null;
       if(!await persist())throw new Error('段落选择未保存，请重试。');
-    }catch(error){feedback(error.message);}
-    finally{passagePending=false;renderPassage();}
+    }catch(error){if(passagePending===candidate)feedback(error.message);}
+    finally{if(passagePending===candidate){passagePending=null;renderPassage();}}
   };
   const chatNavigation=document.createElement('div');chatNavigation.id='chat-navigation';
   const latestButton=document.createElement('button');latestButton.id='chat-latest';latestButton.type='button';
@@ -292,83 +339,170 @@
   function setMode(value){
     mode=value;main.classList.toggle('source-mode',value==='source');$('source-pane').hidden=value!=='source';
     $('tab-assistant').setAttribute('aria-selected',String(value==='assistant'));$('tab-source').setAttribute('aria-selected',String(value==='source'));
-    if(value==='assistant')requestAnimationFrame(()=>sizeComposer());
+    if(value==='assistant'){closeSourceSearch();requestAnimationFrame(()=>sizeComposer());}
   }
   function sourceState(){
-    $('source-state').textContent=sourceLoading?'正在读取文件…':fileDirty()?'未保存的修改':'已保存';
+    refreshHighlight(latexOpenedFile?.path);
+    if(!browser.asset)$('file-breadcrumb').textContent=latexOpenedFile?.path.split('/').join(' / ')||'LaTeX';
+    browser.select(browser.asset?.path||latexOpenedFile?.path||project?.latex?.main,browser.asset?.archived);
+    const dirty=fileDirty();browser.mark(latexOpenedFile?.path,dirty);
+    $('source-state').textContent=sourceLoading?'正在读取文件…':dirty?'未保存的修改':'已保存';
     source.disabled=busy||sourceLoading;$('latex-file-picker').disabled=busy||sourceLoading;
-    $('latex-file-save').disabled=busy||sourceLoading||!latexOpenedFile||!fileDirty();
+    $('latex-file-save').disabled=busy||sourceLoading||!latexOpenedFile||!dirty;
   }
-  async function openSource(path=selected()?.source_file||project?.latex?.main){
-    if(!project?.latex||busy||sourceLoading)return;
-    if(sourceWorkspace===project.id&&latexOpenedFile?.path===path&&(fileDirty()||sourceHash===project.latex.sourceHash)){setMode('source');sourceState();return;}
-    if(fileDirty()&&!confirm('放弃尚未保存的源文件编辑？'))return;
-    const id=project.id,token=++sourceGeneration;sourceLoading=true;setMode('source');sourceState();
-    $('latex-file-status').textContent='';
+  let assetView=null;
+  function parkSource(){
+    if(!latexOpenedFile||sourceWorkspace!==project?.id)return;
+    const view={start:source.selectionStart,end:source.selectionEnd,direction:source.selectionDirection,top:source.scrollTop,left:source.scrollLeft};
+    if(fileDirty()){view.base=latexOpenedFile;view.value=source.value;}
+    parkedSources.set(latexOpenedFile.path,view);
+  }
+  function chooseFile(file){
+    if(busy)return;
+    if(browser.editable(file))return openSource(file.path);
+    sourceGeneration++;sourceLoading=false;closeSourceSearch();setMode('source');sourceState();
+    if(!browser.asset)assetView={left:source.scrollLeft,top:source.scrollTop};
+    return browser.preview(file);
+  }
+  async function openSource(path=latexOpenedFile?.path||selected()?.source_file||project?.latex?.main){
+    if(!project?.latex||busy||!path)return;
+    const id=project.id,token=++sourceGeneration;
+    browser.closeAsset();setMode('source');
+    if(assetView){source.scrollTop=assetView.top;source.scrollLeft=assetView.left;assetView=null;}
+    if(sourceWorkspace===id&&latexOpenedFile?.path===path&&(fileDirty()||latexOpenedFile.sha256===project.latex.hashes?.[path])){
+      sourceLoading=false;sourceState();return true;
+    }
+    closeSourceSearch();sourceLoading=true;sourceState();$('latex-file-status').textContent='';
     try{
-      clearTimeout(inputTimer);if(!await persist())return;
-      const data=await localAPI('/api/latex/file?'+new URLSearchParams({workspaceId:id,path}));
+      clearTimeout(inputTimer);if(!await persist()||token!==sourceGeneration||project?.id!==id)return;
+      const cached=parkedSources.get(path);
+      const data=cached?.base||await localAPI('/api/latex/file?'+new URLSearchParams({workspaceId:id,path}));
       if(project?.id!==id||token!==sourceGeneration)return;
-      latexOpenedFile=data;latexFileRevision=data.revision;sourceWorkspace=id;sourceHash=project.latex.sourceHash;
-      source.value=data.text;source.hidden=false;$('latex-file-meta').textContent=data.path;
-      $('latex-file-picker').replaceChildren(...project.latex.files.map(file=>{const option=new Option(file.path,file.path);option.disabled=!file.editable||file.size>2*1024*1024;return option;}));
-      $('latex-file-picker').value=path;
-      const section=selected();if(section?.source_file===path&&section.text){const start=data.text.indexOf(section.text);if(start>=0)source.setSelectionRange(start,start);}
+      if(path!==latexOpenedFile?.path)parkSource();
+      parkedSources.delete(path);
+      latexOpenedFile=data;sourceWorkspace=id;
+      source.value=cached?.value??data.text;source.hidden=false;
+      if(cached){source.setSelectionRange(cached.start,cached.end,cached.direction);source.scrollTop=cached.top;source.scrollLeft=cached.left;}
+      else{
+        const section=selected();const start=section?.source_file===path?source.value.indexOf(section.text):-1;
+        source.setSelectionRange(Math.max(start,0),Math.max(start,0));source.scrollTop=0;source.scrollLeft=0;
+      }
+      browser.select(path,false,true);
+      return true;
     }catch(error){$('latex-file-status').textContent=error.message;}
     finally{if(token===sourceGeneration){sourceLoading=false;sourceState();}}
   }
+  // SyncTeX uses the last build's line numbers. Match unchanged lines on both
+  // sides of the requested line, even when several separate edits shifted it.
+  function draftLocation(original, lines, compiledLine){
+    const base=original.replace(/\r\n?/g,'\n').split('\n');
+    const target=Math.max(0,Math.min(base.length-1,compiledLine-1));
+    let left=0,right=base.length,first=0,last=lines.length;
+    function matchEdges(){
+      while(left<right&&first<last&&base[left]===lines[first]){
+        if(left===target)return {index:first};
+        left++;first++;
+      }
+      while(left<right&&first<last&&base[right-1]===lines[last-1]){
+        right--;last--;
+        if(right===target)return {index:last};
+      }
+    }
+    let match=matchEdges();
+    if(match)return match;
+    // Unique matching lines give stable anchors inside the changed region.
+    function positions(text,start,end){
+      const map=new Map();
+      for(let i=start;i<end;i++)map.set(text[i],map.has(text[i])?-1:i);
+      return map;
+    }
+    const oldPositions=positions(base,left,right),newPositions=positions(lines,first,last);
+    const anchor=i=>oldPositions.get(base[i])===i?(newPositions.get(base[i])??-1):-1;
+    const exact=anchor(target);
+    if(exact>=0)return {index:exact};
+    for(let i=target-1;i>=left;i--){
+      const pos=anchor(i);
+      if(pos>=0){left=i+1;first=pos+1;break;}
+    }
+    for(let i=target+1;i<right;i++){
+      const pos=anchor(i);
+      if(pos>=first){right=i;last=pos;break;}
+    }
+    match=matchEdges();
+    if(match)return match;
+    const index=first<last?Math.min(first+target-left,last-1):Math.min(first,lines.length-1);
+    return {index,approximate:true};
+  }
+  function selectSourceLine(editor, index, lines){
+    const start=lines.slice(0,index).reduce((sum,text)=>sum+text.length+1,0);
+    editor.focus({preventScroll:true});editor.setSelectionRange(start,start+lines[index].length);
+    scrollToSourceOffset(editor,start);
+  }
+  function scrollToSourceOffset(editor,start){
+    const mirror=document.createElement('div'),style=getComputedStyle(editor);
+    // Match the textarea's wrap width and typography, including disabled ligatures.
+    for(const key of ['fontFamily','fontSize','fontWeight','fontStyle','fontStretch','fontVariant','fontVariantLigatures','fontFeatureSettings','lineHeight','letterSpacing','wordSpacing','paddingTop','paddingRight','paddingBottom','paddingLeft','whiteSpace','overflowWrap','wordBreak','tabSize','textIndent','textAlign','textTransform','direction'])mirror.style[key]=style[key];
+    Object.assign(mirror.style,{position:'fixed',top:'0',left:'0',visibility:'hidden',pointerEvents:'none',boxSizing:'border-box',border:'0',margin:'0',width:editor.clientWidth+'px',height:'auto'});
+    mirror.append(editor.value.slice(0,start));
+    const marker=document.createElement('span');
+    // Preserve the remainder: replacing it with a pipe changes word wrapping.
+    marker.textContent=editor.value.slice(start)||'\u200b';mirror.append(marker);document.body.append(mirror);
+    const rect=marker.getClientRects()[0]||marker.getBoundingClientRect();
+    const top=rect.top-mirror.getBoundingClientRect().top;
+    const lineHeight=parseFloat(style.lineHeight)||parseFloat(style.fontSize)||16;
+    editor.scrollTop=Math.max(0,top-(editor.clientHeight-lineHeight)/2);editor.scrollLeft=0;mirror.remove();
+    // Synchronize the colored layer immediately, before the native scroll event.
+    editor.dispatchEvent(new Event('scroll'));
+  }
   async function jumpToSource(event,image,number,size,id,runId){
     if(busy||sourceLoading||!size||project?.id!==id)return;
-    if(fileDirty()){feedback('请先保存源码并重新编译，再定位。');return;}
-    if(latexInfo?.compiled?.sourceHash!==project.latex.sourceHash){feedback('源码已修改，请重新编译后定位。');return;}
     const rect=image.getBoundingClientRect();if(!rect.width||!rect.height)return;
     event.preventDefault();
     const token=++navigationGeneration;
-    const current=()=>token===navigationGeneration&&project?.id===id&&latexInfo?.compiled?.runId===runId;
+    const current=()=>token===navigationGeneration&&project?.id===id&&latexInfo?.compiled?.runId===runId&&!busy;
     feedback('正在定位源码…');
     try{
       const result=await localAPI('/api/latex/inverse-search?'+new URLSearchParams({workspaceId:id,v:runId,page:number,x:(event.clientX-rect.left)*size[0]/rect.width,y:(event.clientY-rect.top)*size[1]/rect.height}));
-      if(!current()||fileDirty())return;
-      await openSource(result.path);
-      if(!current()||fileDirty()||latexOpenedFile?.path!==result.path)return;
-      if(latexOpenedFile.sha256!==result.sha256){feedback('源码已修改，请重新编译后定位。');return;}
-      const lines=source.value.split('\n'),line=Math.max(1,Math.min(lines.length,result.line));
-      const start=lines.slice(0,line-1).reduce((sum,text)=>sum+text.length+1,0);
-      source.focus();source.setSelectionRange(start,start+lines[line-1].length);
-      // Measure the wrapped text with the same font/width as the textarea.
-      const mirror=document.createElement('div'),style=getComputedStyle(source);
-      for(const key of ['font','lineHeight','letterSpacing','padding','border','boxSizing','whiteSpace','overflowWrap','wordBreak','tabSize'])mirror.style[key]=style[key];
-      Object.assign(mirror.style,{position:'absolute',visibility:'hidden',width:source.clientWidth+'px',height:'auto'});
-      mirror.textContent=source.value.slice(0,start);const marker=document.createElement('span');marker.textContent='|';mirror.append(marker);document.body.append(mirror);
-      source.scrollTop=Math.max(0,marker.offsetTop-source.clientHeight/2);source.scrollLeft=0;mirror.remove();
-      $('latex-file-status').textContent=result.path+' · '+line;
-      feedback('已定位到 '+result.path+' · '+line,5000);
+      if(!current()||sourceLoading)return;
+      const editor=source;
+      if(!await openSource(result.path)||!current())return;
+      const base=latexOpenedFile;
+      if(base?.path!==result.path||base.sha256!==result.sha256){feedback('源码已修改，请重新编译后定位。');return;}
+      if(document.body.classList.contains('sidebar-collapsed'))toggleSidebar.click();
+      browser.show('files');browser.select(result.path,false,true);
+      const lines=editor.value.split('\n');
+      const needsMapping=result.compiledText!==undefined||(editor===source&&fileDirty());
+      const location=needsMapping
+        ?draftLocation(result.compiledText??base.text,lines,result.line)
+        :{index:Math.max(0,Math.min(lines.length-1,result.line-1))};
+      const label=result.path+' · '+(location.index+1)+(location.approximate?'（原行已变化，近似位置）':'');
+      $('latex-file-status').textContent=label;
+      selectSourceLine(editor,location.index,lines);
+      feedback('已定位到 '+label,5000);
     }catch(error){if(current())feedback(error.message);}
   }
-  $('tab-source').onclick=()=>openSource();$('tab-assistant').onclick=()=>setMode('assistant');
+  $('tab-source').onclick=()=>browser.asset?setMode('source'):openSource();$('tab-assistant').onclick=()=>setMode('assistant');
   tabs.onkeydown=event=>{if(!['ArrowLeft','ArrowRight'].includes(event.key)||!event.target.matches('[role="tab"]'))return;event.preventDefault();const target=event.key==='ArrowLeft'?$('tab-assistant'):$('tab-source');target.focus();target.click();};
-  $('latex-files').onclick=()=>openSource();$('latex-file-picker').onchange=async()=>{const path=$('latex-file-picker').value;await openSource(path);if(latexOpenedFile)$('latex-file-picker').value=latexOpenedFile.path;};
+  $('latex-files').onclick=()=>{browser.show('files');return openSource();};$('latex-file-picker').onchange=async()=>{const path=$('latex-file-picker').value;await openSource(path);if(latexOpenedFile)$('latex-file-picker').value=latexOpenedFile.path;};
   source.addEventListener('input',sourceState);
-  const saveSource=$('latex-file-save').onclick;
-  $('latex-file-save').onclick=async()=>{const saved=await saveSource();if(!fileDirty())sourceHash=project?.latex?.sourceHash;sourceState();update();return saved;};
+  const closeSourceSearch=bindSourceShortcuts(source,scrollToSourceOffset);
   const editSection=$('draft-edit').onclick;
-  $('draft-edit').onclick=$('edit-section').onclick=()=>project?.latex?openSource():editSection();
+  $('draft-edit').onclick=$('edit-section').onclick=()=>project?.latex?openSection(selected()):editSection();
   // Prevent leaving an unsaved source file via project controls or section navigation.
   document.addEventListener('click',event=>{
-    if(!event.target.closest('#new,#manage-projects,#reload-project,#language-switch,#workspace-home,.section-item,#tab-source'))return;
+    if(!event.target.closest('#new,#language-switch,#workspace-home'))return;
     if(sourceLoading){event.preventDefault();event.stopImmediatePropagation();return;}
-    if(!fileDirty()||event.target.closest('#tab-source'))return;
+    if(!hasSourceEdits())return;
     if(!confirm('放弃尚未保存的源文件编辑？')){event.preventDefault();event.stopImmediatePropagation();}
-    else{source.value=latexOpenedFile.text;sourceState();}
   },true);
   const loadBefore=loadProject;
   loadProject=async function(id){
-    if(fileDirty()&&!confirm('放弃尚未保存的源文件编辑？')){$('project-picker').value=project.id;return;}
+    if(id!==project?.id&&hasSourceEdits()&&!confirm('放弃尚未保存的源文件编辑？')){$('project-picker').value=project.id;return;}
     await loadBefore(id);update();
   };
   function resetWorkspace(){
     workspace=project?.id||null;highlightRequestKey='';passageCandidate=null;selectionAction.hidden=true;previewKey='';loadingKey='';generation++;sourceGeneration++;navigationGeneration++;sourceLoading=false;
-    latexOpenedFile=null;sourceWorkspace=null;source.value='';$('latex-file-picker').replaceChildren();$('latex-file-meta').textContent='';$('latex-file-status').textContent='';
+    parkedSources.clear();assetView=null;browser.closeAsset();latexOpenedFile=null;sourceWorkspace=null;source.value='';refreshHighlight(null);$('latex-file-picker').replaceChildren();$('latex-file-meta').textContent='';$('latex-file-status').textContent='';
     observer?.disconnect();$('pdf-pages').replaceChildren();pageCount=0;setPage(1);feedback('');setMode('assistant');
   }
   function setPage(number){
@@ -452,6 +586,39 @@
     }
     return previewCurrent(id,token);
   }
+  function followPdfDestination({page,x,y}){
+    const sheet=$('pdf-pages').children[page-1];
+    if(!sheet)return;
+    setPage(page);applyZoom();
+    const bounds=sheet.getBoundingClientRect(),view=scroller.getBoundingClientRect();
+    const margin=10;
+    const offset=Math.max(0,y*bounds.height);
+    const top=scroller.scrollTop+bounds.top-view.top+offset-margin;
+    let left=scroller.scrollLeft;
+    const targetX=bounds.left+x*bounds.width-view.left;
+    if(targetX<0||targetX>scroller.clientWidth)left+=targetX-margin;
+    scroller.scrollTo({top,left,behavior:'instant'});
+  }
+  function appendPdfLinks(sheet,{links=[],width,height}){
+    for(const link of links){
+      let control;
+      if(Number.isInteger(link.page)&&link.page>=1&&link.page<=pageCount){
+        control=document.createElement('button');control.type='button';
+        control.title='跳转到 PDF 页码'+' '+link.page;
+        control.onclick=()=>followPdfDestination(link);
+      }else if(typeof link.url==='string'&&/^(https?:\/\/|mailto:)/i.test(link.url)){
+        control=document.createElement('a');control.href=link.url;
+        control.target=control.protocol==='mailto:'?'_self':'_blank';
+        control.rel='noopener noreferrer';control.title=link.url;
+      }else continue;
+      const [x0,y0,x1,y1]=link.rect;
+      control.className='pdf-link';control.setAttribute('aria-label',control.title);
+      control.ondblclick=event=>event.stopPropagation();
+      Object.assign(control.style,{left:x0/width*100+'%',top:y0/height*100+'%',
+        width:(x1-x0)/width*100+'%',height:(y1-y0)/height*100+'%'});
+      sheet.append(control);
+    }
+  }
   async function loadTextLayer(sheet,id,runId,number,token,attempt=0,bundled=null){
     if(sheet.dataset.textLoading)return;
     sheet.dataset.textLoading='true';
@@ -473,7 +640,7 @@
         }
         paragraph.append(document.createTextNode('\n'));layer.append(paragraph);
       }
-      sheet.append(layer);paintPassage();
+      sheet.append(layer);appendPdfLinks(sheet,data);paintPassage();
     }catch(error){
       if(!previewCurrent(id,token)||!sheet.isConnected)return;
       sheet.dataset.textLoading='';
@@ -582,6 +749,7 @@
   function update(){
     if(workspace!==(project?.id||null))resetWorkspace();
     renderPassage();
+    browser.render(latexOpenedFile?.path);
     const latex=!!project?.latex,visible=latex&&previewVisible;
     if(selected())$('draft-name').textContent=selected().title;
     document.body.classList.toggle('has-pdf-pane',visible);pane.hidden=!visible;divider.hidden=!visible;
@@ -603,7 +771,10 @@
   $('latex-preview').onclick=()=>{previewVisible=true;previewKey='';update();};
   const compileBefore=$('latex-compile').onclick;
   $('pdf-recompile').onclick=$('latex-compile').onclick=async()=>{
-    if(fileDirty()){feedback('请先保存源码，再重新编译。');setMode('source');return;}
+    if(hasSourceEdits()){
+      const path=fileDirty()?latexOpenedFile.path:[...parkedSources].find(([,v])=>v.base)[0];
+      await openSource(path);feedback('请先保存源码，再重新编译。');return;
+    }
     await compileBefore();update();
   };
   let shortcutCompiling=false;
@@ -611,13 +782,25 @@
     if(shortcutCompiling||busy||latexCompiling||sourceLoading||!project?.latex||document.querySelector('dialog[open]'))return;
     const id=project.id;shortcutCompiling=true;
     try{
-      if(fileDirty()){
+      const origin=latexOpenedFile?.path,asset=browser.asset,previousMode=mode;
+      const pending=[...parkedSources].filter(([,v])=>v.base).map(([path])=>path);
+      if(fileDirty())pending.unshift(latexOpenedFile.path);
+      for(const path of pending){
+        if(project?.id!==id)return;
+        if(path!==latexOpenedFile?.path&&!await openSource(path))return;
         const saved=await $('latex-file-save').onclick();
+        if(project?.id!==id)return;
         if(saved===false||fileDirty()){
+          if(browser.asset)await openSource(path);
           feedback('源码未保存成功，已取消重新编译。');setMode('source');return;
         }
       }
       if(project?.id!==id||busy||latexCompiling||sourceLoading)return;
+      if(pending.length){
+        if(origin&&origin!==latexOpenedFile?.path)await openSource(origin);
+        if(asset)await chooseFile(asset);
+        setMode(previousMode);
+      }
       await $('pdf-recompile').onclick();
     }catch(error){feedback(error.message);}
     finally{shortcutCompiling=false;}
@@ -632,13 +815,30 @@
   $('pdf-logs').onclick=()=>{const open=$('pdf-build-log').hidden;$('pdf-build-log').hidden=!open;$('pdf-logs').setAttribute('aria-expanded',String(open));};
   const renderBefore=renderLatexProject;renderLatexProject=function(){renderBefore();update();};
   const buildBefore=showLatexBuild;showLatexBuild=function(){buildBefore();update();};
-  const sectionsBefore=renderSections;renderSections=function(){sectionsBefore();if(mode==='source'&&!fileDirty())void openSource();update();};
+  const sectionsBefore=renderSections;renderSections=function(){sectionsBefore();update();};
+  $('section-list').addEventListener('click',async event=>{
+    if(!event.target.closest('.section-item')||busy||mode!=='source')return;
+    await openSection(selected());
+  });
+  async function openSection(section){
+    if(!section){setMode('assistant');return;}
+    if(!await openSource(section.source_file)||selected()?.id!==section.id)return;
+    const text=latexOpenedFile.text,lines=source.value.split('\n');
+    const prefix=Number.isInteger(section.source_start)?Array.from(text).slice(0,section.source_start).join(''):text.slice(0,Math.max(0,text.indexOf(section.text)));
+    const loc=draftLocation(text,lines,prefix.split(/\r\n?|\n/).length);
+    selectSourceLine(source,loc.index,lines);
+  }
+  const busyBefore=setBusy;setBusy=function(value){
+    busyBefore(value);
+    if(!value&&!sourceLoading&&!browser.asset&&mode==='source'&&latexOpenedFile&&!fileDirty()&&project?.latex?.hashes?.[latexOpenedFile.path]!==latexOpenedFile.sha256)
+      void openSource(latexOpenedFile.path);
+  };
   function resize(percent){const value=Math.max(30,Math.min(65,percent));document.body.style.setProperty('--write-fr',(100-value)+'fr');document.body.style.setProperty('--pdf-fr',value+'fr');divider.setAttribute('aria-valuenow',Math.round(value));try{localStorage.setItem('draft.pdfWidth',value);}catch{}}
   try{const value=Number(localStorage.getItem('draft.pdfWidth'));if(value>=30&&value<=65)resize(value);}catch{}
   divider.onpointerdown=event=>{if(event.button!==0)return;divider.setPointerCapture(event.pointerId);document.body.classList.add('resizing-pdf');};
-  divider.onpointermove=event=>{if(!divider.hasPointerCapture(event.pointerId))return;const remaining=window.innerWidth-sidebar.getBoundingClientRect().width;resize((window.innerWidth-event.clientX)/remaining*100);};
+  divider.onpointermove=event=>{if(!divider.hasPointerCapture(event.pointerId))return;const remaining=window.innerWidth-rail.getBoundingClientRect().width-sidebar.getBoundingClientRect().width;resize((window.innerWidth-event.clientX)/remaining*100);};
   divider.onpointerup=divider.onpointercancel=event=>{if(divider.hasPointerCapture(event.pointerId))divider.releasePointerCapture(event.pointerId);document.body.classList.remove('resizing-pdf');};
   divider.onkeydown=event=>{if(!['ArrowLeft','ArrowRight','Home'].includes(event.key))return;event.preventDefault();resize(event.key==='Home'?50:Number(divider.getAttribute('aria-valuenow'))+(event.key==='ArrowLeft'?2:-2));};
   update();
-  top.hidden=false;tabs.hidden=false;
+  top.hidden=false;tabs.hidden=false;rail.hidden=false;
 })();

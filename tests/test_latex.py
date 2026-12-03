@@ -1,4 +1,5 @@
-import copy,io,json,stat,sys,tempfile,unittest,zipfile
+import base64,copy,io,json,stat,sys,tempfile,unittest,zipfile
+from unittest.mock import patch
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import latex_project as l
@@ -34,6 +35,41 @@ class LatexTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(l.export_zip(self.folder))) as z:
             self.assertEqual(set(z.namelist()),{n.removeprefix('project/') for n in FIXTURE})
             for n,v in FIXTURE.items():self.assertEqual(z.read(n.removeprefix('project/')),v.encode() if isinstance(v,str) else v)
+    def test_directory_import_and_asset_routes(self):
+        from types import SimpleNamespace
+        from urllib.parse import urlencode
+        import pymupdf,server
+        def request(target,payload=None):
+            data=json.dumps(payload).encode() if payload is not None else b''
+            method='POST' if payload is not None else 'GET'
+            wire=(f'{method} {target} HTTP/1.0\r\nHost: localhost:1234\r\n'
+                  f'X-Draft-LaTeX: 1\r\nContent-Length: {len(data)}\r\n\r\n').encode()+data
+            response=bytearray()
+            connection=SimpleNamespace(makefile=lambda *_:io.BytesIO(wire),sendall=response.extend)
+            server.Handler(connection,('127.0.0.1',1),SimpleNamespace(root=self.root,server_port=1234))
+            header,body=bytes(response).split(b'\r\n\r\n',1)
+            return int(header.split()[1]),header,body
+        with pymupdf.open() as doc:
+            doc.new_page();doc.new_page();pdf=doc.tobytes()
+        data={'src/'+n.removeprefix('project/'):v for n,v in FIXTURE.items()}
+        data['src/figure.pdf']=pdf;data['src/tools/plot.py']='print(1)'
+        entries=[{'path':path,'data':base64.b64encode(raw.encode() if isinstance(raw,str) else raw).decode()} for path,raw in data.items()]
+        status,_,body=request('/api/latex/import-folder',{'name':'My Paper.zip','entries':entries})
+        self.assertEqual(status,200,body);state=json.loads(body)['state']
+        self.assertEqual(state['latex']['main'],'src/main.tex')
+        def asset(name,**options):
+            return request('/api/latex/asset?'+urlencode({'workspaceId':state['id'],'path':name,**options}))
+        self.assertEqual(json.loads(asset('src/figure.pdf',info=1)[2]),{'size':len(pdf),'pages':2})
+        status,headers,body=asset('src/figure.pdf',page=2)
+        self.assertEqual(status,200);self.assertIn(b'image/png',headers);self.assertTrue(body.startswith(b'\x89PNG'))
+        self.assertEqual(asset('src/figure.pdf',page=3)[0],400)
+        status,headers,body=asset('src/tools/plot.py',archived=1,download=1)
+        self.assertEqual((status,body),(200,b'print(1)'));self.assertIn(b'attachment',headers)
+        self.assertEqual(asset('src/figure.pdf',download=1)[2],pdf)
+        self.assertEqual(asset('../outside.pdf')[0],400)
+        self.assertEqual(asset('src/missing.py',archived=1)[0],400)
+        with self.assertRaises(ValueError):l.folder_archive([{'path':'../outside.tex','data':''}])
+
     def test_section_adoption_updates_only_exact_span_and_preserves_chat(self):
         state=copy.deepcopy(self.state);s=state['sections'][1];s['text']=s['text'].replace('First paragraph','Revised paragraph');s['chat']=[{'role':'user','text':'revise'}]
         original=(self.folder/'latex/sections/body.tex').read_text();main=(self.folder/'latex/main.tex').read_bytes()
@@ -108,6 +144,38 @@ Body
         state=self.state;l.write(self.folder/'latex/alternate.tex',r'\documentclass{article}\begin{document}Alternate\end{document}');l.refresh(self.folder,state)
         before=state['latex']['sourceHash'];state['latex']['main']='alternate.tex';l.refresh(self.folder,state,True)
         self.assertNotEqual(before,state['latex']['sourceHash'])
+    def test_compiler_switch_invalidates_old_pdf_without_changing_source(self):
+        meta=self.state['latex']
+        original=meta['sourceHash']
+        l.write(self.folder/'.latex/pdf-build.json',json.dumps({'sourceHash':original,'runId':'original'}))
+        meta['compiler']=l.PDFLATEX_2026
+        l.refresh(self.folder,self.state,True)
+        self.assertTrue(l.build_status(self.folder,self.state)['stale'])
+        with patch.object(l,'texlive_bin',return_value=None),self.assertRaisesRegex(ValueError,'MacTeX 2026'):
+            l.compile_project(self.folder,self.state)
+        meta.pop('compiler')
+        l.refresh(self.folder,self.state,True)
+        self.assertEqual(meta['sourceHash'],original)
+        self.assertFalse(l.build_status(self.folder,self.state)['stale'])
+
+    def test_texlive_build_uses_matching_toolchain_and_records_compiler(self):
+        meta=self.state['latex'];meta['compiler']=l.PDFLATEX_2026
+        l.refresh(self.folder,self.state,True)
+        bindir=self.root/'texlive/2026/bin/universal-darwin'
+        with patch.object(l,'texlive_bin',return_value=bindir),patch.object(l.subprocess,'Popen') as spawn:
+            def finish(timeout):
+                args=spawn.call_args.args[0]
+                self.assertIn(str(bindir/'latexmk'),args)
+                self.assertIn('-norc',args);self.assertIn('-synctex=1',args)
+                self.assertIn('-pdflatex=pdflatex -no-shell-escape %O %S',args)
+                self.assertEqual(spawn.call_args.kwargs['env']['PATH'].split(':')[0],str(bindir))
+                out=Path(next(a.split('=',1)[1] for a in args if a.startswith('-outdir=')))
+                (out/'main.pdf').write_bytes(b'%PDF-test')
+                return 0
+            spawn.return_value.wait.side_effect=finish
+            result=l.compile_project(self.folder,self.state)
+        self.assertTrue(result['ok']);self.assertEqual(result['compiler'],l.PDFLATEX_2026)
+        self.assertEqual(result['sourceHash'],meta['sourceHash'])
     def test_uncompiled_and_stale_pdf_use_latest_sources(self):
         tools=PaperTools(self.folder,self.state)
         self.assertTrue(tools.search_paper('Original')['matches'])

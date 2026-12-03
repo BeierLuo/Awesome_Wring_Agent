@@ -106,6 +106,9 @@ def gcp_connection(config):
     model=config.get('gcp_model') or 'gemini-4-argon'
     location=config.get('gcp_location') or 'global'
     project=config.get('gcp_project','')
+    from claude_writer import MODEL
+    if model == MODEL:
+        mode, location = 'adc', 'global'
     if mode not in {'express','standard_key','adc'}: raise ValueError('GCP 认证方式无效')
     if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}',model): raise ValueError('请填写有效的 GCP 模型 ID')
     if not re.fullmatch(r'[a-z][a-z0-9-]{0,40}',location): raise ValueError('GCP 地区无效')
@@ -118,23 +121,27 @@ def gcp_connection(config):
         headers['x-goog-api-key']=key
     host='aiplatform.googleapis.com' if mode=='express' or location=='global' else location+'-aiplatform.googleapis.com'
     resource='' if mode=='express' else 'projects/'+project+'/locations/'+location+'/'
+    if model == MODEL:
+        return 'https://'+host+'/v1/'+resource+'publishers/anthropic/models/'+model+':rawPredict',headers
     return 'https://'+host+'/v1/'+resource+'publishers/google/models/'+model+':generateContent',headers
 
 def gcp_request(server, payload, test=False):
     if not test: raise ValueError('写作已迁移到按需读取 Agent，请刷新页面后重试。')
-    if payload.get('selection') is not None:
-        import paragraph_selection
-        target=copy.deepcopy(target)
-        focus=paragraph_selection.validate(target,payload['selection'])
-        target['selected_passage']=focus
     overrides=payload.get('config',{})
     if not isinstance(overrides,dict) or set(overrides)-GCP_FIELDS or any(not isinstance(v,str) or len(v)>8192 for v in overrides.values()): raise ValueError('GCP 配置无效')
     with LOCK: config={**read_config(server),**{k:v.strip() for k,v in overrides.items()}}
-    url,headers=gcp_connection(config)
+    return test_model({**config,'writer_provider':'gcp'})
+
+
+def test_model(config):
+    provider,model,generate=writer_connection(config)
     body={'contents':[{'role':'user','parts':[{'text':'Reply with OK.'}]}],'generationConfig':{'maxOutputTokens':1024}}
-    result=cloud_json(url,headers,json.dumps(body).encode(),'POST')
-    if not result.get('candidates'): raise CloudError('已连接 GCP，但模型未返回候选回复。请检查模型权限或内容限制。')
-    return {'ok':True,'model':config.get('gcp_model') or 'gemini-4-argon'}
+    result=generate(body,90)
+    candidates=result.get('candidates') or []
+    parts=candidates[0].get('content',{}).get('parts',[]) if candidates else []
+    if not any(part.get('text','').strip() for part in parts if not part.get('thought')):
+        raise ValueError('模型未返回测试文本。')
+    return {'ok':True,'provider':provider,'model':model}
 
 
 def paper_snapshot(server,payload):
@@ -166,6 +173,54 @@ def writer_body(body,provider,model,effort):
     return result
 
 
+def writer_connection(config):
+    provider=config.get('writer_provider') or 'gcp'
+    if provider=='gcp':
+        url,headers=gcp_connection(config)
+        # Function-call ids and response parts are supported by this API version.
+        if not url.endswith(':rawPredict'):url=url.replace('/v1/','/v1beta1/',1)
+        model=config.get('gcp_model') or 'gemini-4-argon'
+    elif provider=='gemini':
+        key=config.get('gemini_key','');model=config.get('gemini_model','').removeprefix('models/')
+        if not key or any(c.isspace() for c in key) or 'redacted' in key.lower(): raise ValueError('请填写真实的 Gemini API Key')
+        if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}',model): raise ValueError('请先选择备用 Gemini 模型')
+        url='https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent'
+        headers={'Content-Type':'application/json','x-goog-api-key':key}
+    elif provider=='openai':
+        key=config.get('openai_key','')
+        if not key or any(c.isspace() for c in key) or 'redacted' in key.lower(): raise ValueError('请填写真实的 OpenAI API Key')
+        model=config.get('openai_writer_model') or config.get('openai_model') or 'gpt-4.1'
+        if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}',model): raise ValueError('请填写有效的 OpenAI 写作模型 ID')
+    else: raise ValueError('写作服务无效')
+    effort=config.get('writer_reasoning_effort') or 'default'
+    if effort not in {'default','low','medium','high'}:raise ValueError('思考强度无效')
+    writer_body({},provider,model,effort)
+    claude = provider=='gcp' and url.endswith(':rawPredict')
+    def generate(body,timeout):
+        body=writer_body(body,provider,model,effort)
+        if claude:
+            import claude_writer
+            return claude_writer.generate(url,headers,body,timeout,cloud_json)
+        if provider=='openai':
+            import openai_writer
+            return openai_writer.generate(key,model,body,timeout,lambda text:None,lambda:None)
+        return cloud_json(url,headers,json.dumps(body).encode(),'POST',timeout=timeout)
+    def stream(body,timeout,on_text,check,on_status=None):
+        body=writer_body(body,provider,model,effort)
+        if provider=='openai':
+            import openai_writer
+            return openai_writer.generate(key,model,body,timeout,on_text,check,on_status)
+        import gemini_stream
+        try:return gemini_stream.generate(url,headers,body,timeout,on_text,check,on_status)
+        except (urllib.error.URLError,TimeoutError,OSError) as e:
+            raise gemini_stream.transport_error(e) from None
+    if not claude:generate.stream=stream
+    generate.provider=provider
+    generate.reasoning_effort=effort
+    generate.label='OpenAI' if provider=='openai' else 'Claude' if claude else 'Gemini'
+    return provider,model,generate
+
+
 def prepare_agent(server,payload):
     from writing_agent import WritingAgent
     folder,state=paper_snapshot(server,payload)
@@ -185,47 +240,8 @@ def prepare_agent(server,payload):
     fields=GCP_FIELDS|{'writer_reasoning_effort','gemini_key','gemini_model','writer_provider','openai_key','openai_model','openai_writer_model'}
     if not isinstance(overrides,dict) or set(overrides)-fields or any(not isinstance(v,str) or len(v)>8192 for v in overrides.values()): raise ValueError('模型配置无效')
     with LOCK: config={**read_config(server),**{k:v.strip() for k,v in overrides.items()}}
-    provider=config.get('writer_provider') or 'gcp'
-    if provider=='gcp':
-        url,headers=gcp_connection(config)
-        # Function-call ids and response parts are supported by this API version.
-        url=url.replace('/v1/','/v1beta1/',1)
-        model=config.get('gcp_model') or 'gemini-4-argon'
-    elif provider=='gemini':
-        key=config.get('gemini_key','');model=config.get('gemini_model','').removeprefix('models/')
-        if not key or any(c.isspace() for c in key) or 'redacted' in key.lower(): raise ValueError('请填写真实的 Gemini API Key')
-        if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}',model): raise ValueError('请先选择备用 Gemini 模型')
-        url='https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent'
-        headers={'Content-Type':'application/json','x-goog-api-key':key}
-    elif provider=='openai':
-        key=config.get('openai_key','')
-        if not key or any(c.isspace() for c in key) or 'redacted' in key.lower(): raise ValueError('请填写真实的 OpenAI API Key')
-        model=config.get('openai_writer_model') or config.get('openai_model') or 'gpt-4.1'
-        if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}',model): raise ValueError('请填写有效的 OpenAI 写作模型 ID')
-    else: raise ValueError('写作服务无效')
-    effort=config.get('writer_reasoning_effort') or 'default'
-    if effort not in {'default','low','medium','high'}:raise ValueError('思考强度无效')
-    writer_body({},provider,model,effort)
+    provider,model,generate=writer_connection(config)
     run_id=safe_id(payload.get('runId'))
-    def generate(body,timeout):
-        body=writer_body(body,provider,model,effort)
-        if provider=='openai':
-            import openai_writer
-            return openai_writer.generate(key,model,body,timeout,lambda text:None,lambda:None)
-        return cloud_json(url,headers,json.dumps(body).encode(),'POST',timeout=timeout)
-    def stream(body,timeout,on_text,check,on_status=None):
-        body=writer_body(body,provider,model,effort)
-        if provider=='openai':
-            import openai_writer
-            return openai_writer.generate(key,model,body,timeout,on_text,check,on_status)
-        import gemini_stream
-        try:return gemini_stream.generate(url,headers,body,timeout,on_text,check,on_status)
-        except (urllib.error.URLError,TimeoutError,OSError) as e:
-            raise gemini_stream.transport_error(e) from None
-    generate.stream=stream
-    generate.provider=provider
-    generate.reasoning_effort=effort
-    generate.label='OpenAI' if provider=='openai' else 'Gemini'
     def assistant_generate(body,timeout):
         key=config.get('openai_key','')
         if not key or any(c.isspace() for c in key) or 'redacted' in key.lower(): raise ValueError('GPT 查证需要 OpenAI API Key，请在 API 设置中填写。')
@@ -391,7 +407,7 @@ class Handler(BaseHTTPRequestHandler):
                 query=parse_qs(path.query);wid=safe_id(query.get('workspaceId',[''])[0]);folder=self.server.root/wid
                 with LOCK:state=read_state(folder)
                 if not state.get('latex'):raise ValueError('当前不是 LaTeX 项目')
-                if path.path=='/api/latex/info':return self.response(200,{'latex':state['latex'],'revision':state['revision'],'compilerAvailable':bool(latex.compiler()),**latex.build_status(folder,state)})
+                if path.path=='/api/latex/info':return self.response(200,{'latex':state['latex'],'revision':state['revision'],'compilerAvailable':bool(latex.compiler(state['latex'].get('compiler','tectonic'))),**latex.build_status(folder,state)})
                 if path.path=='/api/latex/selection-highlight':
                     import paragraph_selection
                     with LOCK:
@@ -404,8 +420,35 @@ class Handler(BaseHTTPRequestHandler):
                     return self.response(200,result)
                 if path.path=='/api/latex/inverse-search':
                     with LOCK:
-                        result=latex.inverse_search(folder,state,query.get('v',[''])[0],int(query.get('page',['0'])[0]),float(query.get('x',['nan'])[0]),float(query.get('y',['nan'])[0]))
+                        result=latex.inverse_search(folder,state,query.get('v',[''])[0],int(query.get('page',['0'])[0]),float(query.get('x',['nan'])[0]),float(query.get('y',['nan'])[0]),for_navigation=True)
                     return self.response(200,result)
+                if path.path=='/api/latex/asset':
+                    name=query.get('path',[''])[0];archived=query.get('archived')==['1']
+                    raw=latex.asset_data(folder,state,name,archived)
+                    suffix=Path(name).suffix.lower()
+                    info=query.get('info')==['1']
+                    detail={'size':len(raw)}
+                    mime={'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.svg':'image/svg+xml'}.get(suffix)
+                    download=archived or query.get('download')==['1']
+                    if suffix=='.pdf' and not download:
+                        import pymupdf
+                        try:
+                            with pymupdf.open(stream=raw,filetype='pdf') as doc:
+                                if doc.needs_pass or not len(doc):raise ValueError('无法预览此文件')
+                                if info:detail['pages']=len(doc)
+                                else:
+                                    page=int(query.get('page',['1'])[0])
+                                    if not 1<=page<=len(doc):raise ValueError('PDF 页码无效')
+                                    view=doc[page-1];scale=min(2,1600/max(view.rect.width,view.rect.height,1))
+                                    raw=view.get_pixmap(matrix=pymupdf.Matrix(scale,scale),alpha=False).tobytes('png');mime='image/png'
+                        except RuntimeError as error:raise ValueError('无法预览此文件') from error
+                    if info:return self.response(200,detail)
+                    self.send_response(200)
+                    if download or not mime:self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(Path(name).name,safe=''))
+                    self.send_header('Content-Type','application/octet-stream' if download or not mime else mime)
+                    self.send_header('Content-Security-Policy',"sandbox; default-src 'none'; style-src 'unsafe-inline'")
+                    self.send_header('X-Content-Type-Options','nosniff');self.send_header('Cache-Control','no-store')
+                    self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw);return
                 if path.path=='/api/latex/file':
                     name=query.get('path',[''])[0];file=latex.source_path(folder,name)
                     if file.suffix.lower() not in latex.TEXT_EXT or file.stat().st_size>2*1024*1024:raise ValueError('该文件不可在文本编辑器中打开')
@@ -436,10 +479,10 @@ class Handler(BaseHTTPRequestHandler):
             if path.path=='/en':
                 self.send_response(302);self.send_header('Location','/en/');self.end_headers();return
             name=(path.path[4:] if english else path.path.lstrip('/')) or 'index.html'
-            if name not in {'preferences.js','preferences.css','overleaf.js','overleaf.css','split-workspace.js','split-workspace.css','language.js','index.html','style.css','app.js','workspace.js','workspace-core.js','workspace.css','settings.js','providers.js','markdown.js','markdown.css','latex.js','latex.css','projects.js','projects.css','agent-files.js','agent-files.css','style-library.js','style-library.css','writing-strategy.js','writing-strategy.css'} and not re.fullmatch(r'vendor/(?:marked\.umd\.js|purify\.min\.js|katex\.min\.(?:js|css)|fonts/[A-Za-z0-9_-]+\.(?:woff2?|ttf))',name): return self.response(404,{'error':'Not found'})
+            if name not in {'preferences.js','preferences.css','overleaf.js','overleaf.css','project-browser.js','project-browser.css','latex-highlight.js','source-shortcuts.js','split-workspace.js','split-workspace.css','language.js','index.html','style.css','app.js','workspace.js','workspace-core.js','workspace.css','settings.js','providers.js','markdown.js','markdown.css','latex.js','latex.css','projects.js','projects.css','agent-files.js','agent-files.css','style-library.js','style-library.css','writing-strategy.js','writing-strategy.css'} and not re.fullmatch(r'vendor/(?:marked\.umd\.js|purify\.min\.js|katex\.min\.(?:js|css)|fonts/[A-Za-z0-9_-]+\.(?:woff2?|ttf))',name): return self.response(404,{'error':'Not found'})
             raw=(BASE/'ui'/name).read_bytes()
             if english and not name.startswith('vendor/') and name.endswith(('.html','.js')):raw=localization.english_resource(name,raw.decode()).encode()
-            self.send_response(200);self.send_header('Content-Type',mimetypes.guess_type(name)[0] or 'application/octet-stream');self.send_header('Content-Length',str(len(raw)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(raw)
+            self.send_response(200);self.send_header('Content-Type',{'.js':'text/javascript','.css':'text/css'}.get(Path(name).suffix) or mimetypes.guess_type(name)[0] or 'application/octet-stream');self.send_header('Content-Length',str(len(raw)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(raw)
         except FileNotFoundError: self.response(404,{'error':'未找到Project文件'})
         except (ValueError,KeyError,OSError) as e: self.response(400,{'error':str(e)})
     def do_POST(self):
@@ -587,13 +630,19 @@ class Handler(BaseHTTPRequestHandler):
                 size=int(self.headers.get('Content-Length','0'))
                 if not 0<size<=56*1024*1024:raise ValueError('请求过大或为空')
                 payload=json.loads(self.rfile.read(size))
-                if route=='/api/latex/import':
-                    raw=base64.b64decode(payload.get('zipData',''),validate=True)
+                if route in ('/api/latex/import','/api/latex/import-folder'):
+                    raw=latex.folder_archive(payload.get('entries')) if route.endswith('import-folder') else base64.b64decode(payload.get('zipData',''),validate=True)
                     with LOCK:
-                        folder,state=latex.import_project(self.server.root,raw,payload.get('name','project.zip'));validate(state);write_state(folder,state,None)
+                        folder,state=latex.import_project(self.server.root,raw,payload.get('name','project.zip'),strip_root=not route.endswith('import-folder'));validate(state);write_state(folder,state,None)
                     return self.response(200,{'state':state,'folder':str(folder),'pdfData':None})
                 folder,state=paper_snapshot(self.server,payload)
                 if not state.get('latex'):raise ValueError('当前不是 LaTeX 项目')
+                if route=='/api/latex/reveal-file':
+                    import projects
+                    name=payload.get('path')
+                    file=latex.source_path(folder,name)
+                    if name not in state['latex']['hashes'] or not file.is_file():raise ValueError('项目文件路径无效')
+                    return self.response(200,projects.reveal_file(file))
                 # A file save is guarded by its own SHA below, not unrelated project changes.
                 if route!='/api/latex/file' and payload.get('revision')!=state['revision']:raise ValueError('源文件或Project已变化，请先重新载入')
                 if route=='/api/latex/compile':
@@ -608,14 +657,23 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK:
                     state=read_state(folder)
                     if route!='/api/latex/file' and payload.get('revision')!=state['revision']:raise ValueError('稿件版本已变化，请重新载入')
-                    if route=='/api/latex/file':latex.edit_file(folder,state,payload.get('path'),payload.get('text'),payload.get('sha256'))
+                    saved_file={}
+                    if route=='/api/latex/file':
+                        saved_file['sha256']=latex.edit_file(folder,state,payload.get('path'),payload.get('text'),payload.get('sha256'))
+                    elif route=='/api/latex/compiler':
+                        name=payload.get('compiler')
+                        if name not in ('tectonic',latex.PDFLATEX_2026):raise ValueError('未知 LaTeX 编译器')
+                        meta=state['latex']
+                        meta['compiler']=name;meta['sourceHash']=latex.build_hash(meta['hashes'],meta)
                     elif route=='/api/latex/main':
                         name=payload.get('main')
                         if name not in state['latex']['mains']:raise ValueError('请选择项目内的主文档')
                         state['latex']['main']=name;latex.refresh(folder,state,True)
                     else:return self.response(404,{'error':'未知 LaTeX 操作'})
                     state['revision']+=1;state['updated']=now();write_state(folder,state,None)
-                return self.response(200,{'state':state,'folder':str(folder),'pdfData':None})
+                return self.response(200,{'state':state,'folder':str(folder),'pdfData':None,**saved_file})
+            except latex.SourceFileChanged as e:
+                return self.response(409,{'error':str(e),'code':'source_changed'})
             except (ValueError,KeyError,TypeError,OSError) as e:return self.response(400,{'error':str(e)})
             return
         if route in {'/api/agent/run','/api/agent/cancel','/api/paper/context'}:
@@ -709,6 +767,17 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 with RUNS_LOCK: RUNS.pop(run_id,None)
             return
+        if urlparse(self.path).path=='/api/models/test':
+            if self.headers.get('X-Draft-Settings')!='1':return self.response(403,{'error':'请通过本地设置页面测试'})
+            try:
+                size=int(self.headers.get('Content-Length','0'))
+                if not 0<size<=40000:raise ValueError('配置请求大小无效')
+                config=json.loads(self.rfile.read(size))
+                if not isinstance(config,dict) or set(config)-CONFIG_FIELDS or any(not isinstance(v,str) for v in config.values()):
+                    raise ValueError('模型配置无效')
+                return self.response(200,test_model(config))
+            except CloudError as e:return self.response(502,{'error':str(e)})
+            except (ValueError,OSError) as e:return self.response(400,{'error':str(e)})
         if urlparse(self.path).path in {'/api/gcp/generate','/api/gcp/test'}:
             if self.headers.get('X-Draft-GCP')!='1': return self.response(403,{'error':'请通过Project调用 GCP'})
             try:

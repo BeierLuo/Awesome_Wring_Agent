@@ -1,5 +1,5 @@
 'use strict';
-let latexOpenedFile=null,latexFileRevision=0,latexInfo=null,latexCompiling=false;
+let latexOpenedFile=null,latexInfo=null,latexCompiling=false;
 function latexQuery(extra={}){return new URLSearchParams({workspaceId:project.id,...extra}).toString();}
 function latexRequest(action,payload={},signal){return localAPI('/api/latex/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Draft-LaTeX':'1'},body:JSON.stringify({workspaceId:project?.id,revision,...payload}),signal});}
 function reconcileLatexState(state){
@@ -18,7 +18,8 @@ function renderLatexProject(){
   $('latex-summary').textContent=project.latex.files.length+' 个项目文件 · '+sections.length+' 个章节块 · 本地源码分节';
   const skipped=project.latex.skipped||[];$('latex-skipped').hidden=!skipped.length;$('latex-skipped-list').textContent=skipped.join('、')+'。原 ZIP 保留在本地 .latex/original.zip；源码导出只包含已载入文件。';
   $('latex-main').replaceChildren(...project.latex.mains.map(n=>new Option(n,n)));$('latex-main').value=project.latex.main;
-  for(const id of ['latex-main','latex-files','latex-compile','latex-export'])$(id).disabled=busy||latexCompiling;
+  $('latex-compiler').value=project.latex.compiler||'tectonic';
+  for(const id of ['latex-main','latex-compiler','latex-files','latex-compile','latex-export'])$(id).disabled=busy||latexCompiling;
   if(latexInfo?.workspaceId!==project.id){latexInfo=null;$('latex-preview').hidden=true;$('latex-build-status').textContent='源码已就绪 · 尚未编译';$('latex-log').textContent='尚未编译。';}
   else showLatexBuild();
 }
@@ -52,9 +53,37 @@ $('latex-main').onchange=async()=>{
   const main=$('latex-main').value;
   await operation('正在切换主文档…',async()=>{clearTimeout(inputTimer);if(!await persist())return;await latexRequest('main',{main});await loadProject(project.id);localStatus('主文档已切换，章节已重新载入。');});
 };
-function fileDirty(){return latexOpenedFile&&$('latex-source').value!==latexOpenedFile.text;}
+$('latex-compiler').onchange=async()=>{
+  const compiler=$('latex-compiler').value;
+  await operation('正在切换编译器…',async()=>{
+    clearTimeout(inputTimer);if(!await persist())return;
+    const result=await latexRequest('compiler',{compiler});
+    reconcileLatexState(result.state);await refreshLatexInfo();
+    localStatus(compiler==='pdflatex-2026'&&!latexInfo?.compilerAvailable
+      ?'需要 TeX Live 2026 的 pdfLaTeX、latexmk 和 BibTeX。请安装 MacTeX 2026 后重新编译。'
+      :'编译器已保存，请重新编译。');
+  });
+};
+// Textareas expose LF even when the file on disk uses CRLF.
+function editorText(text){return text.replace(/\r\n?/g,'\n');}
+function fileDirty(){return latexOpenedFile&&$('latex-source').value!==editorText(latexOpenedFile.text);}
+const parkedSources=new Map();
+function hasSourceEdits(path){
+  if(fileDirty()&&(!path||path===latexOpenedFile.path))return true;
+  if(path)return !!parkedSources.get(path)?.base;
+  return [...parkedSources.values()].some(view=>view.base);
+}
+function sourceTextForSave(original,value){
+  if(!original.includes('\r'))return value;
+  const normalized=editorText(original);
+  if(value===normalized)return original;
+  for(const ending of ['\r\n','\r']){
+    if(original===normalized.replace(/\n/g,ending))return value.replace(/\n/g,ending);
+  }
+  return value;
+}
 async function openLatexFile(path){
-  const data=await localAPI('/api/latex/file?'+latexQuery({path}));latexOpenedFile=data;latexFileRevision=data.revision;
+  const data=await localAPI('/api/latex/file?'+latexQuery({path}));latexOpenedFile=data;
   $('latex-source').value=data.text;$('latex-source').hidden=false;$('latex-file-save').disabled=false;
   $('latex-file-meta').textContent=path;$('latex-file-status').textContent='本地源文件 · UTF-8';
 }
@@ -66,12 +95,63 @@ $('latex-files').onclick=async()=>{if(busy||!project?.latex)return;clearTimeout(
 $('latex-file-picker').onchange=async()=>{if(fileDirty()&&!confirm('放弃尚未保存的源文件编辑？')){$('latex-file-picker').value=latexOpenedFile.path;return;}try{await openLatexFile($('latex-file-picker').value);}catch(e){$('latex-file-status').textContent=e.message;}};
 function closeLatexFile(){if(fileDirty()&&!confirm('放弃尚未保存的源文件编辑？'))return;$('latex-file-dialog').close();latexOpenedFile=null;}
 $('latex-file-close').onclick=closeLatexFile;$('latex-file-dialog').addEventListener('cancel',e=>{e.preventDefault();closeLatexFile();});
-$('latex-file-save').onclick=async()=>{
-  if(!latexOpenedFile||busy)return false;setBusy(true);$('latex-file-status').textContent='正在保存…';
-  try{const result=await latexRequest('file',{path:latexOpenedFile.path,text:$('latex-source').value,sha256:latexOpenedFile.sha256,revision:latexFileRevision});
-    reconcileLatexState(result.state);folder=result.folder;await openLatexFile(latexOpenedFile.path);renderSections();renderChat();$('save-indicator').textContent='源文件已保存到本地';$('latex-file-status').textContent='源文件和章节已同步。重新编译即可更新 PDF。';return true;
-  }catch(e){$('latex-file-status').textContent=e.message;return false;}finally{setBusy(false);}
-};
+const sourceConflict=$('source-conflict');
+let conflictFile=null;
+function showSourceConflict(latest,base,text){
+  const local=$('source-conflict-local'),merged=$('source-conflict-merged');
+  $('source-conflict-path').textContent=latest.path;
+  $('source-conflict-status').textContent=sourceConflict.open?'文件再次更新。左侧保留了你刚才的合并稿。':'';
+  local.value=text;merged.value=latest.text;
+  conflictFile=latest;
+  if(!sourceConflict.open)sourceConflict.showModal();
+  // Start each pane at its first change from the version that was open in Source.
+  const original=editorText(base.text);
+  for(const pane of [local,merged]){
+    const value=pane.value;let offset=0;
+    while(offset<value.length&&value[offset]===original[offset])offset++;
+    pane.focus();pane.setSelectionRange(offset,offset);
+  }
+}
+async function saveLatexSource(base,value){
+  if(!base||busy)return false;
+  setBusy(true);
+  const statusNode=sourceConflict.open?$('source-conflict-status'):$('latex-file-status');
+  statusNode.textContent='正在保存…';
+  $('source-conflict-save').disabled=$('source-conflict-cancel').disabled=$('source-conflict-merged').readOnly=true;
+  const job=saveQueue.then(async()=>{
+    try{
+      const text=sourceTextForSave(base.text,value);
+      let result;
+      try{
+        result=await latexRequest('file',{path:base.path,text,sha256:base.sha256});
+      }catch(error){
+        if(error.code!=='source_changed')throw error;
+        const latest=await localAPI('/api/latex/file?'+latexQuery({path:base.path}));
+        showSourceConflict(latest,base,value);
+        $('latex-file-status').textContent=error.message;
+        return false;
+      }
+      latexOpenedFile={path:base.path,text,sha256:result.sha256,revision:result.state.revision};
+      $('latex-source').value=text;
+      reconcileLatexState(result.state);folder=result.folder;
+      if(sourceConflict.open)sourceConflict.close();
+      renderSections();renderChat();$('save-indicator').textContent='源文件已保存到本地';
+      $('latex-file-status').textContent='源文件和章节已同步。重新编译即可更新 PDF。';
+      return true;
+    }catch(error){statusNode.textContent=error.message;return false;}
+    finally{
+      $('source-conflict-save').disabled=$('source-conflict-cancel').disabled=$('source-conflict-merged').readOnly=false;
+      setBusy(false);
+    }
+  });
+  saveQueue=job;
+  return job;
+}
+$('latex-file-save').onclick=()=>saveLatexSource(latexOpenedFile,$('latex-source').value);
+$('source-conflict-save').onclick=()=>sourceConflict.open&&saveLatexSource(conflictFile,$('source-conflict-merged').value);
+$('source-conflict-cancel').onclick=()=>sourceConflict.close();
+sourceConflict.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
+sourceConflict.addEventListener('close',()=>{conflictFile=null;});
 $('latex-compile').onclick=async()=>{
   if(busy||latexCompiling||!project?.latex)return;clearTimeout(inputTimer);if(!await persist())return;
   latexCompiling=true;setBusy(true);$('send').disabled=true;localStatus('正在本地编译 PDF…首次编译可能需要下载宏包，请稍候。');showLatexBuild();
@@ -91,4 +171,4 @@ $('latex-pdf-close').onclick=()=>$('latex-pdf-dialog').close();
 async function exportLatex(){if(!project?.latex||busy)return;clearTimeout(inputTimer);if(!await persist())return;const a=document.createElement('a');a.href='/api/latex/export?'+latexQuery();a.download=(project.name||'project')+'.zip';document.body.append(a);a.click();a.remove();}
 $('latex-export').onclick=exportLatex;
 const beforeLatexBackup=$('backup').onclick;$('backup').onclick=()=>project?.latex?exportLatex():beforeLatexBackup();
-window.addEventListener('beforeunload',e=>{if(fileDirty()){e.preventDefault();e.returnValue='';}});
+window.addEventListener('beforeunload',e=>{if(hasSourceEdits()){e.preventDefault();e.returnValue='';}});

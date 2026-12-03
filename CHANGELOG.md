@@ -1,5 +1,17 @@
 # Caret changelog
 
+## Current status — 2026-12-03
+
+Caret 0.3.10 publishes the December 1 local 0.3.9 functionality. Source, tag, DMG and SHA-256 checksum are distributed through the repository. The GitHub Releases entry is not created in this publication. The locally installed app remains 0.3.9; later source autosave remains unpublished.
+
+## 2026-12-03-02 — Publish the current formal build as 0.3.10
+
+- **Reason:** Publish the user-requested current formal build to GitHub while retaining later local development.
+- **Changes:** Project file browser, folder import, multiple-file editing, syntax highlighting and shortcuts, PDF/source navigation and scrolling improvements, source conflict recovery, cool workspace theme, compact navigation and updated icon; 72,000-character reading allowance.
+- **Files:** Application Python modules and UI resources, macOS shell, tests, paired README editions, and `releases/v0.3.10/{Caret.dmg,SHA256SUMS,README.md}`. The Windows source installer remains a preview, with no Windows binary release.
+- **Validation:** 161 packaged application files match the installed formal build; 8 frontend suites passed. The initial 151 Python tests passed the 2 real SyncTeX tests but hit 2 encoding errors during a development-directory move; all other 149 tests passed on a stable-runtime rerun, including both previous errors. Strict signature, DMG integrity, isolated startup and real TeX Live compilation passed. Default DMG creation failed; HFS+ conversion succeeded. Native UI was not manually re-tested.
+- **Status:** Formal Git publication 0.3.10; no local installation or restart. No GitHub Release page was created because API credentials and a signed-in browser were unavailable. Personal manuscripts, preferences, credentials and local-only history are excluded; existing public history is preserved below.
+
 ## 0.3.5 — 2026-11-19
 
 - Section reads now return the text that fits the remaining per-turn allowance. The evidence assistant can use that passage and report any gaps.

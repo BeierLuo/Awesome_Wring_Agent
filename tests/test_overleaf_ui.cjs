@@ -4,7 +4,7 @@ async function scenario(lang){
  const dom=new JSDOM(fs.readFileSync(path.join(root,'ui/index.html'),'utf8'),{url:'http://127.0.0.1:8768/',runScripts:'outside-only'}),w=dom.window;
  w.document.documentElement.lang=lang;w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;};
  const requests=[];let connected=false;
- w.eval(`var $=id=>document.getElementById(id),project={id:'paper',latex:{}},busy=false,latexCompiling=false,inputTimer,latexOpenedFile=null,dirty=false;function setBusy(value){busy=value;}function renderLatexProject(){}function fileDirty(){return dirty;}function localStatus(text){$('status').textContent=text;}async function persist(){return true;}async function loadProject(id){if(id!=='paper')throw Error('Wrong project');}`);
+ w.eval(`var $=id=>document.getElementById(id),project={id:'paper',latex:{}},busy=false,latexCompiling=false,inputTimer,latexOpenedFile=null,dirty=false;function setBusy(value){busy=value;}function renderLatexProject(){}function hasSourceEdits(){return dirty;}function localStatus(text){$('status').textContent=text;}async function persist(){return true;}async function loadProject(id){if(id!=='paper')throw Error('Wrong project');}`);
  w.localAPI=async(url,options)=>{
    const body=JSON.parse(options.body);requests.push({url,body});assert.equal(options.headers['X-Draft-Overleaf'],'1');
    const status=()=>({connected,url:connected?'https://git@git.overleaf.com/abcdef':'',hasToken:connected});

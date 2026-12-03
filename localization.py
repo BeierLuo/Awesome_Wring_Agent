@@ -51,7 +51,7 @@ def system_text(text):
     match=re.fullmatch(r'Gemini 单轮生成达到本网站的时间上限（(\d+) 秒），已主动停止；这不代表 API 连接故障。请缩小本轮修改范围后重试。',text)
     if match:
         return f'Gemini reached this app’s per-generation time limit ({match[1]} seconds) and was stopped locally. This does not indicate an API connection failure. Reduce the scope of this request and retry.'
-    match = re.fullmatch(r'(Gemini|OpenAI) 第 (\d+) 轮生成 · 已调用 (\d+(?:/\d+)?) 个工具', text)
+    match = re.fullmatch(r'(Gemini|OpenAI|Claude) 第 (\d+) 轮生成 · 已调用 (\d+(?:/\d+)?) 个工具', text)
     if match:
         return f'{match[1]} generation round {match[2]} · {match[3]} tools used'
     if text.startswith('开始：'):

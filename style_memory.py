@@ -4,7 +4,7 @@ from pathlib import Path
 import style_library as library
 
 SECTIONS={'abstract':'Abstract','introduction':'Introduction','related_work':'Related Work','preliminary':'Preliminary','motivation':'Motivation','method':'Method','experiments':'Experiments','results':'Results','ablation':'Ablation','discussion':'Discussion','limitations':'Limitations','conclusion':'Conclusion','appendix':'Appendix','references':'References'}
-AUTHORS={'hongxin':'Hongxin Wei','xuefeng':'Xuefeng Du'}
+AUTHORS={'hongxin':'Hongxin Wei','xuefeng':'Xuefeng Du','radiolab':'Radio Lab 风格'}
 GLOBAL='''# 写作策略记忆导航
 先确认当前章节的写作任务、论文的 hook 和贡献；缺少依据时提出备选路线，不编造论文定位。
 按需读取 authors/<作者>/<章节>.md；写作风格记忆只读当前章节，不跨章节补例；查证论文事实另用资料助理。
@@ -38,6 +38,7 @@ def section_key(title,default=None):
     return min(matches)[1] if matches else default
 def author_of(p):
     name=p['name'].lower()
+    if name.startswith('radio lab - '):return 'radiolab'
     return 'hongxin' if 'hongxin' in name else 'xuefeng' if 'xuefeng' in name else None
 
 def root_path(root):return Path(root)/'memory'
@@ -110,7 +111,7 @@ def settings(folder):
     p=Path(folder)/'writing-strategy.json'
     return json.loads(p.read_text()) if p.exists() else {'mode':'auto','goal':''}
 def set_settings(folder,mode,goal):
-    if mode not in {'auto','hongxin','xuefeng','off'} or not isinstance(goal,str) or len(goal)>2000:raise ValueError('写作策略设置无效')
+    if mode not in {'auto','off',*AUTHORS} or not isinstance(goal,str) or len(goal)>2000:raise ValueError('写作策略设置无效')
     value={'mode':mode,'goal':goal,'section_types':settings(folder).get('section_types',{})};library.write(Path(folder)/'writing-strategy.json',value)
     library.write(Path(folder)/'style-reference.json',{'paper_ids':[],'role':'','query':''})
     return value
@@ -143,10 +144,10 @@ def dashboard(root,folder,title,target=None):
     global_text=(root_path(root)/'global.md').read_text()
     return {'global':global_text[:2200],'mode':config['mode'],'current_section':section,'goal':config['goal'],'available_memories':[{'author':a,'section':section,'available':read(root,a,section)['exists']} for a in AUTHORS], 'selected_plan':plan,'pending_options':pending,'notice':'每轮只给目录与当前章节计划；规则文件和例句按需读取。计划中的 hook 是写作假设，以最新原稿事实为准。'}
 
-PLAN_SCHEMA=obj({'diagnosis':STR,'missing_information':STRINGS,'options':{'type':'array','items':obj({'title':STR,'author':{'type':'string','enum':['hongxin','xuefeng','mixed']},'hook':STR,'contribution_framing':STR,'paragraph_plan':STRINGS,'why_fit':STR,'risks':STRINGS,'paper_ids':STRINGS,'source_ids':STRINGS})}})
+PLAN_SCHEMA=obj({'diagnosis':STR,'missing_information':STRINGS,'options':{'type':'array','items':obj({'title':STR,'author':{'type':'string','enum':[*AUTHORS,'mixed']},'hook':STR,'contribution_framing':STR,'paragraph_plan':STRINGS,'why_fit':STR,'risks':STRINGS,'paper_ids':STRINGS,'source_ids':STRINGS})}})
 
 def recommend(root,folder,state,target,section,goal,mode,generate,instructions):
-    if mode not in {'auto','hongxin','xuefeng'} or section not in SECTIONS or not isinstance(goal,str) or len(goal)>2000:raise ValueError('写作任务无效')
+    if mode not in {'auto',*AUTHORS} or section not in SECTIONS or not isinstance(goal,str) or len(goal)>2000:raise ValueError('写作任务无效')
     authors=list(AUTHORS) if mode=='auto' else [mode]
     memories=[read(root,a,section) for a in authors]
     pool=[]

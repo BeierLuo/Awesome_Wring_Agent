@@ -32,7 +32,7 @@ class MacAppServerTests(unittest.TestCase):
                 self.assertEqual(health['app'], 'paper-local')
                 self.assertEqual(health['root'], str(ROOT/'workspaces'))
                 with urllib.request.urlopen(url, timeout=3) as response:
-                    self.assertIn(b'Draft', response.read())
+                    self.assertIn(b'<title>Caret', response.read())
             finally:
                 child.terminate()
                 child.wait(timeout=5)

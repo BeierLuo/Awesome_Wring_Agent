@@ -64,12 +64,16 @@ def reveal_pdf(root, ident):
         raise ValueError('PDF 路径无效')
     if not pdf.is_file():
         raise ValueError('尚未生成 PDF，请先编译项目。' if state.get('latex') else '此项目尚未导入 PDF。')
-    path=str(pdf.resolve())
+    return reveal_file(pdf)
+
+
+def reveal_file(file):
+    path=str(file.resolve())
     if sys.platform=='darwin':command=['open','-R',path]
     elif sys.platform=='win32':command=['explorer','/select,',path]
-    else:command=['xdg-open',str(pdf.resolve().parent)]
+    else:command=['xdg-open',str(file.resolve().parent)]
     try:
         subprocess.run(command,check=True,timeout=10,capture_output=True)
     except (OSError,subprocess.SubprocessError):
-        raise ValueError('无法打开文件管理器。PDF 位置：'+path) from None
+        raise ValueError('无法打开文件管理器。文件位置：'+path) from None
     return {'path':path}

@@ -28,12 +28,12 @@ TOOLS.append({'name':'find_style_examples','description':'Retrieve source-anchor
 
 TOOLS.extend([
  {'name':'read_style_memory','description':'Read a small source-backed author-sample style memory for one section, not all memory files.','parameters':{'type':'OBJECT','properties':{'author':{'type':'STRING','enum':list(style_memory.AUTHORS)},'section':{'type':'STRING','enum':list(style_memory.SECTIONS)}},'required':['author','section']}},
- {'name':'recommend_writing_strategy','description':'Ask GPT to compare 2–3 writing strategies and reference papers based on the current hook, contribution and section. These are proposals, not approved plans.','parameters':{'type':'OBJECT','properties':{'goal':{'type':'STRING'},'mode':{'type':'STRING','enum':['auto','hongxin','xuefeng']},'section':{'type':'STRING','enum':list(style_memory.SECTIONS)}},'required':['goal','section']}}
+ {'name':'recommend_writing_strategy','description':'Ask GPT to compare 2–3 writing strategies and reference papers based on the current hook, contribution and section. These are proposals, not approved plans.','parameters':{'type':'OBJECT','properties':{'goal':{'type':'STRING'},'mode':{'type':'STRING','enum':['auto',*style_memory.AUTHORS]},'section':{'type':'STRING','enum':list(style_memory.SECTIONS)}},'required':['goal','section']}}
 ])
 
 REFERENCE_TOOLS=[
  {'name':'search_reference_papers','description':'Find a named reference paper across the entire local library by title, acronym, author or year. Independent of style analysis and Project selection. Use short keywords, e.g. Xuefeng 2024 HaloScope.','parameters':{'type':'OBJECT','properties':{'query':{'type':'STRING'}},'required':['query']}},
- {'name':'read_reference_paper','description':'Read a located reference paper section using its full paper_id. Abstract is extracted directly from explicit PDF heading boundaries even when no style examples were analyzed. Return source-anchored original text with pagination.','parameters':{'type':'OBJECT','properties':{'paper_id':{'type':'STRING'},'section':{'type':'STRING','enum':list(style_memory.SECTIONS)},'offset':{'type':'INTEGER'},'max_chars':{'type':'INTEGER'}},'required':['paper_id','section']}}
+ {'name':'read_reference_paper','description':'Read a located reference paper section using its full paper_id. Abstract is extracted directly from explicit PDF heading boundaries even when no style examples were analyzed. Return source-anchored original text with pagination.','parameters':{'type':'OBJECT','properties':{'paper_id':{'type':'STRING'},'section':{'type':'STRING','description':'Use a section type, or an exact key from indexed_sections, e.g. appendix, b.1, or full_text.'},'offset':{'type':'INTEGER'},'max_chars':{'type':'INTEGER'}},'required':['paper_id','section']}}
 ]
 TOOLS.extend(REFERENCE_TOOLS)
 

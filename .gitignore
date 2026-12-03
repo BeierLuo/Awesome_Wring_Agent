@@ -115,19 +115,6 @@ __pycache__/
 # Per-change development and release history
 !/CHANGELOG.md
 
-# Reviewed release artifacts
-!/releases/
-!/releases/v0.3.3/
-!/releases/v0.3.3/Caret.dmg
-!/releases/v0.3.3/SHA256SUMS
-!/releases/v0.3.3/README.md
-
-# Reviewed 0.3.4 release artifacts
-!/releases/v0.3.4/
-!/releases/v0.3.4/Caret.dmg
-!/releases/v0.3.4/SHA256SUMS
-!/releases/v0.3.4/README.md
-
 # README screenshots
 !/docs/
 !/docs/screenshots/
@@ -136,3 +123,18 @@ __pycache__/
 !/docs/screenshots/review-edit.png
 !/docs/screenshots/writing-workspace.png
 !/docs/screenshots/reference-library.png
+
+# Cross-platform locks and Windows preview installer
+!/file_lock.py
+!/windows/
+!/windows/*.py
+!/windows/*.ps1
+!/windows/*.cmd
+!/windows/*.txt
+
+# Reviewed versioned release artifacts
+!/releases/
+!/releases/v0.3.10/
+!/releases/v0.3.10/Caret.dmg
+!/releases/v0.3.10/SHA256SUMS
+!/releases/v0.3.10/README.md

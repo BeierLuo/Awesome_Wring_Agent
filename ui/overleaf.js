@@ -39,7 +39,7 @@
   renderLatexProject();
   button.onclick=async()=>{
     if(busy||!project?.latex)return;
-    if(fileDirty()){localStatus(t('Save source edits before syncing.','\u8bf7\u5148\u4fdd\u5b58\u6e90\u7801\u7f16\u8f91，\u518d\u540c\u6b65。'));return;}
+    if(hasSourceEdits()){localStatus(t('Save source edits before syncing.','\u8bf7\u5148\u4fdd\u5b58\u6e90\u7801\u7f16\u8f91，\u518d\u540c\u6b65。'));return;}
     workspaceId=project.id;connection={};$('overleaf-url').value='';$('overleaf-token').value='';invalidate();dialog.showModal();
     await run(async()=>{clearTimeout(inputTimer);if(!await persist())throw new Error(t('Save the project before syncing.','\u8bf7\u5148\u6210\u529f\u4fdd\u5b58\u9879\u76ee。'));connection=await request('status');$('overleaf-url').value=connection.url;notice('');});
   };

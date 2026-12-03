@@ -2,9 +2,11 @@
 
 [English](README.md)
 
+**已发布版本：[Caret 0.3.10](releases/v0.3.10/README.md)。** 本次功能对应 12 月 1 日的本机 0.3.9 正式版，不包含后续的源码自动保存改动。
+
 **在本地撰写和修改研究论文。** 打开 PDF 或 LaTeX 项目，选中章节，和 Gemini 或 OpenAI 一起梳理论证。把写得好的论文放进参考库，写到自己的章节时，随时调出原文，看看别人怎样铺垫问题、解释方法或组织论证。对照排版后的页面审阅建议，决定哪些文字写入稿件，也可以随时回看章节的历史版本。
 
-[下载 Apple Silicon 版](https://github.com/BeierLuo/Awesome_Wring_Agent/releases/latest) · [从源码启动](#安装与启动) · [macOS 安装](#macos-轻量安装版) · [变更日志](CHANGELOG.md)
+[下载 Apple Silicon 版](https://github.com/BeierLuo/Awesome_Wring_Agent/blob/v0.3.10/releases/v0.3.10/Caret.dmg?raw=true) · [从源码启动](#安装与启动) · [macOS 安装](#macos-轻量安装版) · [变更日志](CHANGELOG.md)
 
 ![Caret 工作区并排显示章节目录、Motivation 的修改对话和编译后的论文](docs/screenshots/writing-workspace.png)
 
@@ -24,7 +26,7 @@
 
 ## 从 PDF 页面找到要改的段落
 
-**从手头的稿件开始。** 导入 PDF 后，Caret 可以识别章节、提取原文，并用 Markdown 编辑和预览公式。导入 LaTeX ZIP 后，可以保留原有的源码目录，编辑被引用的子文件，再导出整个项目。每章单独保存对话和版本，跨章节的问题可放在全文讨论里。
+**从手头的稿件开始。** 导入 PDF 后，Caret 可以识别章节、提取原文，并用 Markdown 编辑和预览公式。运行当前源码时，可以把 LaTeX 文件夹或 ZIP 导入为独立的 Caret 工作区。在「文件」中编辑源码和参考文献、预览插图，右侧仍可对照编译后的论文。切到「大纲」即可回到对应章节。每章单独保存对话和版本，跨章节的问题可放在全文讨论里。
 
 **在排版和源码之间定位。** 对于已编译的 LaTeX 项目，双击 PDF 可跳到对应源码行。拖选文字，可以把背后的整段 TeX 连同公式交给写作助手。想自己动手时，切到 Source 修改并重新编译，即可查看排版结果。
 
@@ -60,7 +62,7 @@ python -m pip install -r requirements.txt
 python server.py
 ```
 
-Windows 下可使用 `.venv\Scripts\python.exe -m pip install -r requirements.txt` 和 `.venv\Scripts\python.exe server.py`。
+Windows 下可使用 `.venv\Scripts\python.exe -X utf8 -m pip install -r requirements.txt` 和 `.venv\Scripts\python.exe -X utf8 server.py`。
 
 打开 <http://127.0.0.1:8768/>。纯英文界面位于 <http://127.0.0.1:8768/en/>，也可点击顶栏的 English / Chinese 切换。两个版本共享项目和 API 配置，论文、对话及规则文件内容保持原文。macOS 安装好依赖后，也可双击 `Launch Caret.command`。
 
@@ -72,6 +74,13 @@ python server.py --root /path/to/private-workspaces
 ```
 
 `--root` 只改变论文工作区位置；API 配置与全局参考论文库仍位于应用目录。服务绑定本机回环地址，按个人本地工具设计。
+
+### Windows 测试版
+
+运行 `python windows/build.py` 可生成独立的 Windows 测试安装包，位于 `dist/tmp/windows/Caret-Windows-Preview.zip`。在 Windows 上完整解压后双击 `Install.cmd`；安装器按需下载 Python 3.12、Git、WebView2 和 Python 依赖，并创建 **Caret Windows Preview** 桌面快捷方式。详见 [Windows 安装说明与限制](windows/README-Windows.txt)。
+
+这是面向 Windows 10/11 x64 的源码安装式测试包，不是已签名的独立 EXE；尚未在 Windows 实机安装或点验，ARM 未验证。这版暂不支持本地 LaTeX 编译，仍可编辑源码和导出 ZIP。数据单独保存在 `%LOCALAPPDATA%\Draft\WindowsPreview`，不会自动与 Mac 同步，也不会改变现有 Mac 安装。
+
 
 ### 配置模型
 
@@ -87,9 +96,28 @@ python server.py --root /path/to/private-workspaces
 
 ### 可选：LaTeX 编译
 
-安装 Tectonic，并确保 `tectonic` 可在 `PATH` 中找到；也支持将适合本机平台的可执行文件放在 `.tools/tectonic`。本仓库不附带本地编译器或缓存。
+在 macOS 上，按需要选择 LaTeX 安装方案：
 
-当前隔离编译流程支持 macOS；其他系统仍可编辑和导出源码。首次编译可能下载 TeX 宏包，不支持所有需要 LuaLaTeX、外部脚本或额外工具链的项目。
+- **追求轻量化，建议安装 Tectonic。** 确保 `tectonic` 可在 `PATH` 中找到；也支持将适合本机平台的可执行文件放在 `.tools/tectonic`。首次编译可能下载 TeX 宏包。
+- **希望与 Overleaf 的编译环境一致，建议安装 [MacTeX](https://www.tug.org/mactex/)**，即 macOS 上的 TeX Live 发行版。请匹配 Overleaf 项目的 [TeX Live 版本和编译器](https://docs.overleaf.com/getting-started/recompiling-your-project/selecting-a-tex-live-version-and-latex-compiler)；仅安装 MacTeX 并不保证输出完全一致，宏包版本、字体和编译设置也会影响结果。Caret 当前除 Tectonic 外，还提供 **pdfLaTeX · TeX Live 2026** 选项；若 Overleaf 项目使用 pdfLaTeX 和 TeX Live 2026，请选择该选项并重新编译。
+
+安装 [Homebrew](https://brew.sh/) 后，在终端运行所选方案对应的命令。
+
+[Tectonic](https://formulae.brew.sh/formula/tectonic)：
+
+```sh
+brew install tectonic
+```
+
+[MacTeX](https://formulae.brew.sh/cask/mactex)：
+
+```sh
+brew install --cask mactex
+```
+
+安装 MacTeX 后，请重新打开终端，使其命令行工具在 `PATH` 中生效。Homebrew 安装的是当前提供的 MacTeX 版本；请确认其 TeX Live 版本与 Overleaf 项目及 Caret 中选择的编译器选项一致。
+
+本仓库不附带本地编译器或缓存。当前隔离编译流程支持 macOS；其他系统仍可编辑和导出源码。需要 LuaLaTeX、外部脚本或额外工具链的项目可能需要使用其他编译流程。
 
 ## 双栏写作与 PDF 预览
 
@@ -227,7 +255,7 @@ Python 环境与 LaTeX 工具放在本机应用支持目录，不内置到 App /
 此后 App 不依赖原项目目录，替换 App 不会覆盖论文。旧项目与新应用数据是两份独立副本，
 不会自动同步；迁移后请使用新 App 继续写作。可从 Caret 菜单打开应用数据目录。
 日常构建运行 `macos/build.py`，仅输出到 `dist/tmp/`，不增加正式版本号，不覆盖正式安装包或已安装 App。
-所有功能确认完成、用户明确要求上线后，才运行 `macos/build.py --release --version X.Y.Z` 统一生成正式包，再更新已安装 App。无需重新安装环境或迁移数据。
+用户要求更新本机正式 App 时，向 `macos/build.py --release --version X.Y.Z` 传入当前版本号，验证后安装。累积的改进推送到远端发布时再统一升版。无需重新安装环境或迁移数据。
 DMG 供当前已准备好环境的 Mac 使用；其他 Mac 需要先单独准备运行环境。
 
 App 优先使用本机端口 18768，冲突时自动使用空闲端口；只监听本机地址。
@@ -266,7 +294,7 @@ LaTeX 项目中按 ⌘S 可重新编译 PDF；当前源文件有修改时先保�
 - `python macos/build.py --plan`：只查看构建计划。
 - `python macos/build.py`：生成 `dist/tmp/Caret.app` 与 `dist/tmp/Caret.dmg`，保留当前正式版本号。
 - `python macos/check_installation.py`：使用临时数据验证 tmp 安装包。
-- 用户明确要求统一上线后，才执行 `python macos/build.py --release --version X.Y.Z`；正式包验证使用 `macos/check_installation.py --release`。
+- 更新本机正式包时使用当前版本号，推送到远端发布时使用新版本号。正式包验证脚本为 `macos/check_installation.py --release`。
 - 打包脚本本身不会安装、关闭或重启 App。正式 App 更新也必须属于用户明确批准的这次上线。
 
 偏好 Git 历史和论文版本仍逐次记录，方便恢复；它们不等同于 App 发布版本。

@@ -11,7 +11,7 @@ import pymupdf
 INDEX_LOCK = threading.Lock()
 MAX_PAGE_TEXT = 100000
 MAX_PAGES = 500
-MAX_TOOL_CHARS = 48000
+MAX_TOOL_CHARS = 72_000
 
 
 def private_json(path, value):
