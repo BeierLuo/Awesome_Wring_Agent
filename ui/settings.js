@@ -2,8 +2,8 @@
 let settingsDirty=false, settingsLoading=true, settingsLoaded=false;
 const editedConfigFields=new Set();
 let supportedConfigFields=null;
-const configFields={gcp_models:'gcp-models',gemini_models:'gemini-models',openai_writer_models:'openai-writer-models',gemini_key:'key',gemini_model:'model',openai_key:'openai-key',openai_model:'openai-model',openai_writer_model:'openai-writer-model',writer_provider:'writer-provider',...gcpFields};
-const configDefaults={writer_provider:'gcp',gcp_auth:'express',gcp_location:'global',gcp_model:'gemini-4-argon',openai_model:'gpt-4.1'};
+const configFields={gcp_models:'gcp-models',gemini_models:'gemini-models',openai_writer_models:'openai-writer-models',gemini_key:'key',gemini_model:'model',openai_writer_model:'openai-writer-model',writer_provider:'writer-provider',...gcpFields,...opencodeFields,...assistantFields,opencode_models:'opencode-models',sub2api_writer_model:'sub2api-writer-model',sub2api_writer_models:'sub2api-writer-models',antigravity_model:'antigravity-model'};
+const configDefaults={writer_provider:'gcp',gcp_auth:'express',gcp_location:'global',gcp_model:'gemini-4-argon',openai_model:'gpt-4.1',openai_route:'openai',sub2api_url:'http://127.0.0.1:18080/v1',opencode_plan:'console'};
 Object.values(configFields).forEach(id=>['input','change'].forEach(event=>$(id).addEventListener(event,()=>{settingsDirty=true;editedConfigFields.add(id);})));
 async function settingsAPI(method,body){const r=await fetch('/api/settings',{method,headers:{'X-Draft-Settings':'1',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});const data=await r.json();if(!r.ok)throw new Error(data.error||'本地配置访问失败');return data;}
 function fillSettings(data,keepEdits=false){

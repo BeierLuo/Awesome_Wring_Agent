@@ -1,0 +1,55 @@
+.lp-reading{font-family:Georgia,"Times New Roman","PingFang SC","Hiragino Sans GB",serif;font-size:14.5px;line-height:1.78;color:#1f2937;word-break:break-word;}
+.lp-reading p{margin:0 0 10px;}
+.lp-reading p:last-child{margin-bottom:0;}
+.lp-h1{margin:10px 0 6px;font-size:16.5px;font-weight:700;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;}
+.lp-h2{margin:8px 0 5px;font-size:15px;font-weight:650;color:#1f2937;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;}
+.lp-h3{margin:6px 0 4px;font-size:14px;font-weight:600;color:#334155;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;}
+.lp-cite{display:inline-block;padding:0 6px;margin:0 1px;border-radius:999px;background:#e8f1fb;color:#1d4ed8;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:12px;font-weight:500;vertical-align:baseline;}
+.lp-ref{display:inline-block;padding:0 5px;margin:0 1px;border-radius:4px;background:#eef2f6;color:#475569;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;}
+.lp-code{padding:1px 4px;border-radius:4px;background:#f1f5f9;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;}
+.lp-del{background:#fdecec;color:#b42318;text-decoration:line-through;padding:1px 3px;border-radius:3px;}
+.lp-ins{background:#e6f6ec;color:#166534;text-decoration:none;padding:1px 3px;border-radius:3px;}
+.lp-diff-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:12px;color:#526072;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;}
+.lp-diff-box{padding:12px 14px;border:1px solid #e2e7f0;border-radius:10px;background:#fff;max-height:48vh;overflow:auto;}
+.lp-edit-card{margin:10px 0;border:1px solid #d7e3f4;border-radius:10px;background:#fafcff;padding:10px 12px;}
+.lp-edit-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;font-size:12px;font-weight:600;color:#1f4e8c;}
+.lp-edit-head-left{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.lp-edit-status{font-size:11.5px;font-weight:500;color:#475569;}
+.lp-edit-status.is-error{color:#b42318;}
+.lp-chunk-msg{margin:0 0 6px;padding:5px 9px;border-radius:6px;background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;font-size:12px;line-height:1.45;}
+.lp-chunk-msg.is-error{background:#fef2f2;border-color:#fecaca;color:#b42318;}
+.lp-edit-head-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+.lp-edit-head button,.lp-mini-toggle,.lp-chunk-actions button,.lp-chunk-editor-actions button{padding:3px 9px;border-radius:6px;border:1px solid #d7dde4;background:#fff;color:#475569;font-size:11.5px;cursor:pointer;}
+.lp-apply-selected,.lp-chunk-accept-btn,.lp-chunk-done-btn{background:#1f4e8c !important;border-color:#1f4e8c !important;color:#fff !important;}
+.lp-apply-selected:hover,.lp-chunk-accept-btn:hover,.lp-chunk-done-btn:hover{background:#193f73 !important;}
+.lp-apply-selected:disabled,.lp-chunk-accept-btn:disabled{opacity:.5;cursor:default;}
+.lp-chunk-undo-btn{background:#fff !important;border-color:#d7dde4 !important;color:#b42318 !important;}
+.lp-chunk-undo-btn:hover:not(:disabled){background:#fdecec !important;border-color:#f3b4ae !important;}
+.lp-edit-chunk{padding:8px 10px;border-radius:8px;background:#fff;border:1px solid #e5ebf3;margin-bottom:8px;transition:opacity .15s ease,border-color .15s ease;}
+.lp-edit-chunk-inline{margin:8px 0 12px;border-color:#d7e3f4;box-shadow:0 1px 3px rgba(15,23,42,.04);}
+.lp-edit-card .lp-edit-list[hidden]{display:none;}
+.lp-edit-card:has(.lp-edit-list[hidden]) .lp-edit-head{margin-bottom:0;}
+.lp-edit-chunk:last-child{margin-bottom:0;}
+.lp-edit-chunk.is-applied{border-color:#bbf7d0;background:#f8fef9;}
+.lp-edit-chunk.is-skipped{opacity:.6;}
+.lp-chunk-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid #eef2f7;}
+.lp-chunk-check{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:#334155;cursor:pointer;margin:0;}
+.lp-chunk-check input[type="checkbox"]{width:14px;height:14px;margin:0;accent-color:#1f4e8c;cursor:pointer;}
+.lp-chunk-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+.lp-chunk-badge{display:inline-block;padding:1px 6px;border-radius:999px;font-size:11px;font-weight:500;}
+.lp-badge-edited{background:#fef3c7;color:#92400e;}
+.lp-badge-applied{background:#dcfce7;color:#166534;}
+.lp-chunk-editor-wrap{margin-top:8px;padding-top:8px;border-top:1px dashed #d7e3f4;display:flex;flex-direction:column;gap:6px;}
+.lp-chunk-editor{width:100%;box-sizing:border-box;min-height:120px;max-height:none !important;padding:12px 14px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#1f2937;font-family:Georgia,"Times New Roman","PingFang SC","Hiragino Sans GB",serif;font-size:14.5px;line-height:1.78;resize:vertical;overflow-y:hidden;}
+.lp-chunk-editor:focus{outline:2px solid #9bb7db;border-color:#1f4e8c;}
+.lp-chunk-editor-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+.lp-proposal-tabs{display:inline-flex;gap:4px;padding:3px;border-radius:8px;background:#eef2f7;margin:4px 0 10px;}
+.lp-proposal-tabs button{padding:5px 11px;border:0;border-radius:6px;background:transparent;color:#475569;font-size:12.5px;cursor:pointer;}
+.lp-proposal-tabs button[aria-pressed="true"]{background:#fff;color:#1f4e8c;font-weight:600;box-shadow:0 1px 2px rgba(15,23,42,.08);}
+.lp-draft-wrap{display:flex;flex-direction:column;gap:6px;}
+.lp-draft-tools{display:flex;justify-content:flex-end;}
+.lp-quote-tools{display:flex;justify-content:flex-end;margin-bottom:4px;}
+#proposal-dialog #proposal-note{display:none;}
+#proposal-dialog .proposal-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:14px;}
+#proposal-dialog .proposal-actions button{height:36px;padding:0 16px;font-size:13px;line-height:1;border-radius:8px;margin:0;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;}
+#proposal-dialog .proposal-actions #proposal-preview-toggle{margin-left:auto;}

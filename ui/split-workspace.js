@@ -3,20 +3,35 @@
 (() => {
   const main=document.querySelector('main'),sidebar=document.querySelector('aside');
   const top=$('workspace-topbar'),tabs=$('workspace-tabs'),pane=$('pdf-pane'),divider=$('pdf-divider');
+  const tabSectionTitle=document.createElement('span');tabSectionTitle.id='tab-section-title';tabSectionTitle.hidden=true;
+  if(tabs&&$('tab-assistant'))tabs.insertBefore(tabSectionTitle,$('tab-assistant'));
   const originalHeader=main.querySelector('header');
   const rail=$('workspace-rail');document.body.prepend(rail);document.body.classList.add('split-workspace');
-  $('workspace-project').append($('project-picker'));
+  const deleteProjectBtn=document.createElement('button');deleteProjectBtn.id='delete-project';deleteProjectBtn.type='button';
+  $('workspace-project').append($('project-picker'),$('new'),deleteProjectBtn);
   $('workspace-save').append($('save-indicator'));
   $('workspace-language').append($('language-switch'));
-  $('rail-actions').append($('export'),$('workspace-language'));
+  const importBackup=sidebar.querySelector('.import-label');
+  const themeToggle=document.createElement('button');themeToggle.id='theme-toggle';themeToggle.type='button';
+  function applyTheme(theme){
+    const isClaude=theme!=='classic';
+    document.body.classList.toggle('theme-claude',isClaude);
+    themeToggle.textContent=isClaude?'切换为原版配色':'切换为 Claude 风格';
+    try{localStorage.setItem('caret.theme',isClaude?'claude':'classic');}catch{}
+  }
+  let savedTheme='claude';
+  try{savedTheme=localStorage.getItem('caret.theme')||'claude';}catch{}
+  applyTheme(savedTheme);
+  themeToggle.onclick=()=>applyTheme(document.body.classList.contains('theme-claude')?'classic':'claude');
+  $('rail-actions').append(...[$('reload-project'),$('backup'),importBackup,$('export'),themeToggle,$('workspace-language')].filter(Boolean));
   sidebar.querySelector('.brand').remove();sidebar.querySelector('label[for="project-picker"]').hidden=true;
   originalHeader.classList.add('writing-header');main.prepend(tabs);main.append($('source-pane'));
   main.after(divider,pane);
   sidebar.prepend($('sections-panel'));
-  const projectTools=document.createElement('details');projectTools.id='workspace-tools';
+  const projectTools=document.createElement('details');projectTools.id='workspace-tools';projectTools.open=true;
   const nativeMenu=navigator.userAgent.includes('CaretNativeMenu/1');
   if(nativeMenu)projectTools.classList.add('native-menus');
-  const toolsTitle=document.createElement('summary');toolsTitle.textContent=nativeMenu?'论文文件':'项目与设置';projectTools.append(toolsTitle);
+  const toolsTitle=document.createElement('summary');toolsTitle.textContent='论文文件';projectTools.append(toolsTitle);
   const excluded=new Set([$('sections-panel')]);
   for(const node of [...sidebar.children])if(!excluded.has(node))projectTools.append(node);
   sidebar.append(projectTools);sidebar.prepend($('project-nav'));
@@ -32,17 +47,32 @@
     icon.append(path);control.replaceChildren(icon);control.title=label;control.setAttribute('aria-label',label);
   }
   railIcon(toggleSidebar,'项目侧栏','M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z M9 4v16');
-  railIcon($('library-open'),'写作论文库','M3 5q5-2 9 1 4-3 9-1v14q-5-2-9 1-4-3-9-1z M12 6v14');
+  if($('new'))railIcon($('new'),'新建 Project','M12 5v14 M5 12h14');
+  railIcon(deleteProjectBtn,'删除当前 Project','M4 7h16 M9 7V4h6v3 M7 7l1 13h8l1-13 M10 11v6 M14 11v6');
+  deleteProjectBtn.onclick=async()=>{
+    if(!project||busy||loadingFile||(typeof projectManaging!=='undefined'&&projectManaging))return;
+    if(hasSourceEdits()&&!confirm('放弃尚未保存的源文件编辑？'))return;
+    const name=project.name||'Untitled Project';
+    if(!confirm('将“'+name+'”移入回收站？论文、对话和版本会保留，可随时恢复。'))return;
+    if(typeof projectAction==='function'){
+      await projectAction('trash',{id:project.id,name,revision:typeof revision!=='undefined'?revision:project.revision});
+      if(typeof localStatus==='function')localStatus('已移入回收站，可以随时恢复。');
+    }
+  };
+  if($('consistency-open'))railIcon($('consistency-open'),'一致性体检','M9 12l2 2 4-4 M6 3h8l5 5v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z');
+  if($('bib-open'))railIcon($('bib-open'),'引用助手','M7 7h10 M7 12h7 M7 17h10 M4 4h16v16H4z');
+  if($('agent-files-open'))railIcon($('agent-files-open'),'Agent 规则与记忆','M12 3l7 4v5c0 5-3.5 8-7 9-3.5-1-7-4-7-9V7l7-4z M9.5 12h5 M12 9.5v5');
   railIcon($('manage-projects'),'历史项目','M3 10a9 9 0 1 1 1.4 7 M3 5v5h5 M12 7v5l3 2');
   railIcon(more.querySelector('summary'),'更多操作','M5 12h.1 M12 12h.1 M19 12h.1');
   railIcon($('settings'),'设置','M4 7h7m5 0h4 M4 17h3m5 0h8 M11 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0 M7 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0');
-  more.before($('library-open'),$('manage-projects'));rail.append($('settings'));
+  more.before(...($('consistency-open')?[$('consistency-open')]:[]),...($('bib-open')?[$('bib-open')]:[]),...($('agent-files-open')?[$('agent-files-open')]:[]),$('manage-projects'));rail.append($('settings'));
+  if($('conversation-mode')&&$('library-open'))$('conversation-mode').append($('library-open'));
   toggleSidebar.onclick=()=>{
     const collapsed=document.body.classList.toggle('sidebar-collapsed');
     toggleSidebar.setAttribute('aria-expanded',String(!collapsed));more.open=false;
   };
   document.addEventListener('click',event=>{
-    if(more.open&&(!more.contains(event.target)||event.target.closest('#rail-actions button')))more.open=false;
+    if(more.open&&(!more.contains(event.target)||event.target.closest('#rail-actions button, #rail-actions .import-label')))more.open=false;
   });
   more.addEventListener('keydown',event=>{
     if(more.open&&event.key==='Escape'){event.preventDefault();more.open=false;more.querySelector('summary').focus();}
@@ -97,7 +127,11 @@
   let mode='assistant',workspace=null,previewKey='',loadingKey='',generation=0,sourceGeneration=0;
   let pageCount=0,zoom=1,fitMode='page',previewVisible=true,sourceLoading=false,sourceWorkspace=null,observer=null;
   const source=$('latex-source'),scroller=$('pdf-scroll');
-  const browser=bindProjectBrowser(chooseFile);
+  const browser=bindProjectBrowser(chooseFile,{
+    onRename:renameProjectFile,
+    onDelete:deleteProjectFile,
+    onUpload:uploadProjectFiles,
+  });
   const refreshHighlight=bindLatexHighlight(source);
   const prompt=$('prompt'),compose=main.querySelector('.compose-area');
   // The selected label determines the width, not the longest menu option.
@@ -363,6 +397,89 @@
     sourceGeneration++;sourceLoading=false;closeSourceSearch();setMode('source');sourceState();
     if(!browser.asset)assetView={left:source.scrollLeft,top:source.scrollTop};
     return browser.preview(file);
+  }
+  async function renameProjectFile(oldPath,newPath){
+    const isLoading=typeof loadingFile!=='undefined'&&loadingFile;
+    if(!project?.latex||busy||isLoading||!oldPath||!newPath||oldPath===newPath)return;
+    if(hasSourceEdits(oldPath)&&!confirm('放弃尚未保存的源文件编辑？'))return;
+    clearTimeout(inputTimer);if(!await persist())return;
+    setBusy(true);
+    let reopenPath=null,repreviewFile=null,selectPath=null;
+    try{
+      const result=await latexRequest('rename',{path:oldPath,newPath});
+      parkedSources.delete(oldPath);
+      const wasOpen=latexOpenedFile?.path===oldPath;
+      const wasAsset=browser.asset?.path===oldPath;
+      if(wasOpen)latexOpenedFile=null;
+      if(wasAsset)browser.closeAsset();
+      reconcileLatexState(result.state);
+      const updated=project.latex.files.find(f=>f.path===result.path);
+      update();
+      if(updated){
+        if(wasOpen&&browser.editable(updated))reopenPath=updated.path;
+        else if(wasAsset)repreviewFile=updated;
+        else selectPath=updated.path;
+      }
+      localStatus('文件已重命名为 '+result.path+'。');
+    }catch(error){localStatus(error.message);}
+    finally{setBusy(false);}
+    if(reopenPath)await openSource(reopenPath);
+    else if(repreviewFile)await browser.preview(repreviewFile);
+    else if(selectPath)browser.select(selectPath,false,true);
+  }
+  async function deleteProjectFile(path){
+    const isLoading=typeof loadingFile!=='undefined'&&loadingFile;
+    if(!project?.latex||busy||isLoading||!path)return;
+    if(path===project.latex.main){localStatus('不能删除当前主文档，请先切换主文档。');return;}
+    if(!confirm('确定删除文件 '+path+' 吗？'))return;
+    clearTimeout(inputTimer);if(!await persist())return;
+    setBusy(true);
+    let reopenMain=false;
+    try{
+      const result=await latexRequest('delete-file',{path});
+      parkedSources.delete(path);
+      const wasOpen=latexOpenedFile?.path===path;
+      const wasAsset=browser.asset?.path===path;
+      if(wasOpen){latexOpenedFile=null;source.value='';}
+      if(wasAsset)browser.closeAsset();
+      reconcileLatexState(result.state);
+      update();
+      if((wasOpen||wasAsset)&&mode==='source'&&project.latex.main)reopenMain=true;
+      localStatus('已删除文件 '+path+'。');
+    }catch(error){localStatus(error.message);}
+    finally{setBusy(false);}
+    if(reopenMain)await openSource(project.latex.main);
+  }
+  async function uploadProjectFiles(fileList,targetDir=''){
+    const isLoading=typeof loadingFile!=='undefined'&&loadingFile;
+    if(!project?.latex||busy||isLoading)return;
+    const files=[...fileList].filter(f=>f&&f.name&&!f.name.startsWith('.'));
+    if(!files.length)return;
+    if(files.length>100||files.some(f=>f.size>25*1024*1024)||files.reduce((n,f)=>n+f.size,0)>40*1024*1024){
+      localStatus('单次上传上限为 100 个文件、每个 25 MB、合计 40 MB。');return;
+    }
+    clearTimeout(inputTimer);if(!await persist())return;
+    loadingFile=true;setBusy(true);
+    try{
+      const prefix=targetDir?targetDir.replace(/^\/+|\/+$/g,'')+'/':'';
+      const entries=[];
+      for(const file of files){
+        const data=await new Promise((resolve,reject)=>{
+          const reader=new FileReader();
+          reader.onload=()=>resolve(String(reader.result||'').split(',')[1]||'');
+          reader.onerror=()=>reject(new Error('读取文件失败：'+file.name));
+          reader.readAsDataURL(file);
+        });
+        entries.push({path:prefix+file.name,data});
+      }
+      const result=await latexRequest('upload-files',{entries});
+      reconcileLatexState(result.state);
+      update();
+      if(targetDir)browser.expandDir(targetDir);
+      if(result.paths?.length===1)browser.select(result.paths[0],false,true);
+      localStatus('已添加 '+result.paths.length+' 个文件'+(targetDir?' 到 '+targetDir+'/':'')+'。');
+    }catch(error){localStatus(error.message);}
+    finally{loadingFile=false;setBusy(false);}
   }
   async function openSource(path=latexOpenedFile?.path||selected()?.source_file||project?.latex?.main){
     if(!project?.latex||busy||!path)return;
@@ -751,7 +868,10 @@
     renderPassage();
     browser.render(latexOpenedFile?.path);
     const latex=!!project?.latex,visible=latex&&previewVisible;
-    if(selected())$('draft-name').textContent=selected().title;
+    deleteProjectBtn.disabled=!project||busy;
+    const sec=selected();
+    if(sec)$('draft-name').textContent=sec.title;
+    tabSectionTitle.textContent=sec?sec.title:'';tabSectionTitle.hidden=!sec;tabSectionTitle.title=sec?sec.title:'';
     document.body.classList.toggle('has-pdf-pane',visible);pane.hidden=!visible;divider.hidden=!visible;
     $('pdf-toggle').hidden=!latex;$('pdf-toggle').setAttribute('aria-expanded',String(visible));$('tab-source').hidden=!latex;
     if(!latex){setMode('assistant');return;}
@@ -759,6 +879,8 @@
     const info=latexInfo?.workspaceId===project.id?latexInfo:null,compiled=info?.compiled;
     const stale=compiled&&compiled.sourceHash!==project.latex.sourceHash;
     const failed=info?.lastBuild&&!info.lastBuild.ok;
+    const fixBtn=$('pdf-fix-compile');
+    if(fixBtn){fixBtn.hidden=!failed||latexCompiling;fixBtn.disabled=busy||latexCompiling||sourceLoading;}
     const state=latexCompiling?'compiling':failed?'failed':stale?'stale':compiled?'ready':'empty';
     pane.dataset.buildState=state;
     $('pdf-build-label').textContent=latexCompiling?'正在编译…':failed?(compiled?'编译失败 · 保留上次 PDF':'编译失败'):stale?'源码已修改 · 请重新编译':compiled?'PDF 已更新':'尚未编译';
@@ -813,6 +935,168 @@
     if(!event.repeat&&!event.isComposing&&event.keyCode!==229)void saveAndRecompile();
   });
   $('pdf-logs').onclick=()=>{const open=$('pdf-build-log').hidden;$('pdf-build-log').hidden=!open;$('pdf-logs').setAttribute('aria-expanded',String(open));};
+  const fixDialog=$('compile-fix-dialog');
+  const fixBtn=$('pdf-fix-compile');
+  let currentFixPatches=[];
+  let fixSourceHash=null;
+  let fixRunning=false;
+  function renderDiffLines(oldText,newText){
+    const pre=document.createElement('div');pre.className='compile-fix-diff';
+    const oldLines=(oldText||'').split('\n');
+    const newLines=(newText||'').split('\n');
+    if(oldText){
+      for(const line of oldLines){
+        const row=document.createElement('div');row.className='cf-line cf-del';
+        row.textContent='- '+line;pre.append(row);
+      }
+    }
+    if(newText){
+      for(const line of newLines){
+        const row=document.createElement('div');row.className='cf-line cf-add';
+        row.textContent='+ '+line;pre.append(row);
+      }
+    }else if(oldText){
+      const note=document.createElement('div');note.className='cf-line cf-note';
+      note.textContent='（删除以上内容）';pre.append(note);
+    }
+    return pre;
+  }
+  function updateFixApplyState(){
+    const checked=fixDialog?[...fixDialog.querySelectorAll('.compile-fix-check:checked')].length:0;
+    if($('compile-fix-apply'))$('compile-fix-apply').disabled=fixRunning||!checked;
+  }
+  async function jumpToErrorLine(filePath,lineNum){
+    if(!filePath)return;
+    fixDialog?.close();
+    const ok=await openSource(filePath);
+    if(ok&&lineNum&&lineNum>0){
+      const lines=source.value.split('\n');
+      const idx=Math.max(0,Math.min(lines.length-1,lineNum-1));
+      selectSourceLine(source,idx,lines);
+      feedback('已定位到 '+filePath+' · 第 '+lineNum+' 行',5000);
+    }
+  }
+  async function runCompileDiagnose(forceAi=false){
+    if(!fixDialog||!project?.latex||fixRunning||busy||latexCompiling||sourceLoading)return;
+    if(hasSourceEdits()){
+      feedback('请先保存当前源码并重新编译，再使用编译错误修复。');return;
+    }
+    const workspaceId=project.id, sourceHash=project.latex.sourceHash;
+    fixRunning=true;
+    const statusEl=$('compile-fix-status'),badgeEl=$('compile-fix-badge'),diagEl=$('compile-fix-diagnosis');
+    const errsEl=$('compile-fix-errors'),patchesEl=$('compile-fix-patches'),aiBtn=$('compile-fix-ai');
+    if(!forceAi){
+      currentFixPatches=[];
+      badgeEl.hidden=true;diagEl.hidden=true;errsEl.hidden=true;errsEl.replaceChildren();patchesEl.replaceChildren();aiBtn.hidden=true;
+    }
+    aiBtn.disabled=true;
+    statusEl.textContent=forceAi?'正在调用 AI 深度诊断编译错误…':'正在分析编译日志并生成修复方案…';
+    updateFixApplyState();
+    if(!fixDialog.open)fixDialog.showModal();
+    try{
+      const result=await latexRequest('diagnose-fix',{forceAi},AbortSignal.timeout(150000));
+      if(project?.id!==workspaceId||project.latex?.sourceHash!==sourceHash){
+        currentFixPatches=[];
+        statusEl.textContent='源码已修改，请重新编译后诊断。';
+        return;
+      }
+      errsEl.replaceChildren();patchesEl.replaceChildren();
+      errsEl.hidden=true;diagEl.hidden=true;
+      currentFixPatches=result.patches||[];
+      fixSourceHash=sourceHash;
+      statusEl.textContent=currentFixPatches.length?'已生成 '+currentFixPatches.length+' 处修复建议，请确认后应用。':'未自动生成可直接应用的补丁，可先定位错误行检查。';
+      badgeEl.hidden=false;
+      badgeEl.textContent=result.source==='local'?'本地规则秒修':result.source==='ai'?'AI 深度诊断':'需手动检查';
+      badgeEl.dataset.source=result.source||'none';
+      if(result.diagnosis){diagEl.textContent=result.diagnosis;diagEl.hidden=false;}
+      if(result.errors?.length){
+        errsEl.hidden=false;
+        for(const err of result.errors){
+          const item=document.createElement('div');item.className='compile-fix-err';
+          const info=document.createElement('div');info.className='compile-fix-err-text';
+          const loc=document.createElement('strong');
+          loc.textContent=(err.file||project.latex.main)+(err.line?' · 第 '+err.line+' 行':'');
+          const msg=document.createElement('span');msg.textContent=err.message||'';
+          info.append(loc,msg);
+          item.append(info);
+          if(err.file&&project.latex.files?.some(file=>file.path===err.file&&file.editable)){
+            const jump=document.createElement('button');jump.type='button';jump.textContent='定位到该行';
+            jump.onclick=()=>jumpToErrorLine(err.file,err.line||1);
+            item.append(jump);
+          }
+          errsEl.append(item);
+        }
+      }
+      if(currentFixPatches.length){
+        currentFixPatches.forEach((patch,idx)=>{
+          const card=document.createElement('div');card.className='compile-fix-card';
+          const head=document.createElement('label');head.className='compile-fix-card-head';
+          const check=document.createElement('input');check.type='checkbox';check.className='compile-fix-check';check.checked=true;check.dataset.index=String(idx);
+          check.onchange=updateFixApplyState;
+          const title=document.createElement('strong');
+          title.textContent=patch.path+(patch.line?' · 第 '+patch.line+' 行':'');
+          const reason=document.createElement('span');reason.className='compile-fix-reason';reason.textContent=patch.reason||'';
+          head.append(check,title,reason);
+          card.append(head,renderDiffLines(patch.old_text,patch.new_text));
+          patchesEl.append(card);
+        });
+      }
+      aiBtn.hidden=result.aiAvailable!==true||result.source!=='local';
+    }catch(error){
+      statusEl.textContent=error.message||'诊断失败，请重试。';
+    }finally{
+      fixRunning=false;aiBtn.disabled=false;updateFixApplyState();
+    }
+  }
+  if(fixBtn&&fixDialog){
+    fixBtn.onclick=()=>{
+      if(busy||latexCompiling||sourceLoading)return;
+      if(hasSourceEdits()){
+        feedback('请先保存当前源码并重新编译，再使用编译错误修复。');return;
+      }
+      void runCompileDiagnose(false);
+    };
+    $('compile-fix-close').onclick=$('compile-fix-cancel').onclick=()=>{if(!fixRunning)fixDialog.close();};
+    fixDialog.addEventListener('cancel',event=>{if(fixRunning)event.preventDefault();});
+    $('compile-fix-ai').onclick=()=>{if(!fixRunning)void runCompileDiagnose(true);};
+    $('compile-fix-apply').onclick=async()=>{
+      if(fixRunning||busy||latexCompiling||!project?.latex)return;
+      if(hasSourceEdits()){
+        $('compile-fix-status').textContent='请先保存当前源码并重新编译，再使用编译错误修复。';
+        return;
+      }
+      const selectedPatches=[...fixDialog.querySelectorAll('.compile-fix-check:checked')].map(el=>currentFixPatches[Number(el.dataset.index)]).filter(Boolean);
+      if(!selectedPatches.length)return;
+      fixRunning=true;updateFixApplyState();
+      $('compile-fix-status').textContent='正在写入修复并备份原文件…';
+      const workspaceId=project.id, openedPath=latexOpenedFile?.path;
+      let reloadPath=null;
+      try{
+        const result=await latexRequest('apply-fix',{patches:selectedPatches,sourceHash:fixSourceHash});
+        if(project?.id!==workspaceId)return;
+        for(const p of result.applied||[]){
+          parkedSources.delete(p);
+          if(latexOpenedFile?.path===p){
+            if(mode==='source'&&!browser.asset)reloadPath=openedPath;
+            latexOpenedFile=null;
+            source.value='';
+          }
+        }
+        reconcileLatexState(result.state);
+        renderSections();
+        currentFixPatches=[];
+        fixDialog.close();
+        localStatus('已应用编译修复（原文件已备份至 .latex/history），正在重新编译…');
+        if(reloadPath)await openSource(reloadPath);
+        if(project?.id===workspaceId)await $('pdf-recompile').onclick();
+      }catch(error){
+        $('compile-fix-status').textContent=error.message||'应用修复失败。';
+        if(!fixDialog.open)feedback(error.message||'应用修复失败。');
+      }finally{
+        fixRunning=false;updateFixApplyState();
+      }
+    };
+  }
   const renderBefore=renderLatexProject;renderLatexProject=function(){renderBefore();update();};
   const buildBefore=showLatexBuild;showLatexBuild=function(){buildBefore();update();};
   const sectionsBefore=renderSections;renderSections=function(){sectionsBefore();update();};
@@ -830,6 +1114,7 @@
   }
   const busyBefore=setBusy;setBusy=function(value){
     busyBefore(value);
+    deleteProjectBtn.disabled=!project||value;
     if(!value&&!sourceLoading&&!browser.asset&&mode==='source'&&latexOpenedFile&&!fileDirty()&&project?.latex?.hashes?.[latexOpenedFile.path]!==latexOpenedFile.sha256)
       void openSource(latexOpenedFile.path);
   };
@@ -839,6 +1124,25 @@
   divider.onpointermove=event=>{if(!divider.hasPointerCapture(event.pointerId))return;const remaining=window.innerWidth-rail.getBoundingClientRect().width-sidebar.getBoundingClientRect().width;resize((window.innerWidth-event.clientX)/remaining*100);};
   divider.onpointerup=divider.onpointercancel=event=>{if(divider.hasPointerCapture(event.pointerId))divider.releasePointerCapture(event.pointerId);document.body.classList.remove('resizing-pdf');};
   divider.onkeydown=event=>{if(!['ArrowLeft','ArrowRight','Home'].includes(event.key))return;event.preventDefault();resize(event.key==='Home'?50:Number(divider.getAttribute('aria-valuenow'))+(event.key==='ArrowLeft'?2:-2));};
+  // Close open modal dialogs when clicking the outer backdrop while respecting cancel guards and preventing drag-out misclicks.
+  let backdropDownDialog=null;
+  function isOutsideDialog(dialog,event){
+    if(!dialog||dialog.tagName!=='DIALOG'||!dialog.open||event.target!==dialog)return false;
+    const rect=dialog.getBoundingClientRect();
+    if(!rect||(rect.width===0&&rect.height===0))return true;
+    return event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom;
+  }
+  document.addEventListener('mousedown',event=>{
+    backdropDownDialog=event.button===0&&isOutsideDialog(event.target,event)?event.target:null;
+  });
+  document.addEventListener('click',event=>{
+    const dialog=event.target,matched=backdropDownDialog===dialog;
+    backdropDownDialog=null;
+    if(!matched||event.detail===0||!isOutsideDialog(dialog,event))return;
+    if(dialog.getAttribute('aria-busy')==='true')return;
+    const cancelEvent=new Event('cancel',{cancelable:true});
+    if(dialog.dispatchEvent(cancelEvent)&&dialog.open)dialog.close();
+  });
   update();
   top.hidden=false;tabs.hidden=false;rail.hidden=false;
 })();

@@ -60,18 +60,19 @@ def request_body(body, model):
     return result
 
 
-def http_error(error):
+def http_error(error, service='OpenAI'):
     hints = {400: '请求参数或模型接口不兼容。', 401: 'API Key 无效，请检查配置。',
              403: '没有模型访问权限。', 404: '模型不存在或账户无权使用。',
              429: '额度不足或达到速率限制。'}
     # Never expose upstream error text, which can echo credentials or manuscript content.
-    return StreamError('http_' + str(error.code), 'OpenAI 请求失败（HTTP ' + str(error.code) +
+    return StreamError('http_' + str(error.code), service + ' 请求失败（HTTP ' + str(error.code) +
                        '）：' + hints.get(error.code, '服务暂时不可用，请稍后重试。'))
 
 
-def generate(key, model, body, timeout, on_text, check, on_status=None):
-    request = urllib.request.Request('https://api.openai.com/v1/responses',
-        headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key},
+def generate(key, model, body, timeout, on_text, check, on_status=None, *,
+             endpoint='https://api.openai.com/v1/responses', service='OpenAI', extra_headers=None):
+    request = urllib.request.Request(endpoint,
+        headers={**(extra_headers or {}), 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key},
         data=json.dumps(request_body(body, model)).encode(), method='POST')
     started = time.monotonic()
     pending = []
@@ -95,9 +96,9 @@ def generate(key, model, body, timeout, on_text, check, on_status=None):
         chunks += 1
         event = chunk.get('type')
         if event in {'error', 'response.failed', 'response.incomplete'}:
-            raise StreamError('incomplete_output', 'OpenAI 未完成本轮输出，请检查额度或缩小修改范围后重试。')
+            raise StreamError('incomplete_output', service + ' 未完成本轮输出，请检查额度或缩小修改范围后重试。')
         if event == 'response.refusal.delta':
-            raise StreamError('refusal', 'OpenAI 未能处理本次请求，请调整要求后重试。')
+            raise StreamError('refusal', service + ' 未能处理本次请求，请调整要求后重试。')
         if event == 'response.output_text.delta':
             text = chunk.get('delta', '')
             characters += len(text)
@@ -114,7 +115,7 @@ def generate(key, model, body, timeout, on_text, check, on_status=None):
             for raw in response:
                 check()
                 if time.monotonic() - started > timeout:
-                    raise StreamError('generation_deadline', 'OpenAI 本轮生成超时，请缩小修改范围后重试。')
+                    raise StreamError('generation_deadline', service + ' 本轮生成超时，请缩小修改范围后重试。')
                 line = raw.decode('utf-8').rstrip('\r\n')
                 if not line:
                     consume()
@@ -124,15 +125,15 @@ def generate(key, model, body, timeout, on_text, check, on_status=None):
                     pending.append(line[5:].lstrip(' '))
             consume()
     except urllib.error.HTTPError as error:
-        raise http_error(error) from None
+        raise http_error(error, service) from None
     except (urllib.error.URLError, OSError, http.client.HTTPException):
-        raise StreamError('connection_failed', 'OpenAI 连接失败或中断，请检查网络后重试。') from None
+        raise StreamError('connection_failed', service + ' 连接失败或中断，请检查网络后重试。') from None
     except (json.JSONDecodeError, UnicodeDecodeError, KeyError, TypeError) as error:
         if isinstance(error, StreamError):
             raise
-        raise StreamError('invalid_response', 'OpenAI 响应格式异常，请重试。') from None
+        raise StreamError('invalid_response', service + ' 响应格式异常，请重试。') from None
     if completed is None or completed.get('status') != 'completed':
-        raise StreamError('incomplete_output', 'OpenAI 输出中断，未收到完整结果，请重试。')
+        raise StreamError('incomplete_output', service + ' 输出中断，未收到完整结果，请重试。')
     parts = []
     output = completed.get('output', [])
     try:
@@ -140,7 +141,7 @@ def generate(key, model, body, timeout, on_text, check, on_status=None):
             if item['type'] == 'message':
                 for content in item.get('content', []):
                     if content['type'] == 'refusal':
-                        raise StreamError('refusal', 'OpenAI 未能处理本次请求，请调整要求后重试。')
+                        raise StreamError('refusal', service + ' 未能处理本次请求，请调整要求后重试。')
                     if content['type'] == 'output_text':
                         parts.append({'text': content['text']})
             elif item['type'] == 'function_call':
@@ -151,9 +152,9 @@ def generate(key, model, body, timeout, on_text, check, on_status=None):
     except StreamError:
         raise
     except (ValueError, TypeError, KeyError):
-        raise StreamError('invalid_tool_call', 'OpenAI 工具参数不完整，尚未执行工具，请重试。') from None
+        raise StreamError('invalid_tool_call', service + ' 工具参数不完整，尚未执行工具，请重试。') from None
     if not parts:
-        raise StreamError('empty_response', 'OpenAI 未返回可用内容，请重试。')
+        raise StreamError('empty_response', service + ' 未返回可用内容，请重试。')
     check()
     report('completed')
     usage = completed.get('usage') or {}

@@ -17,9 +17,19 @@ $('library-open').onclick=async()=>{
 $('library-close').onclick=()=>$('library-dialog').close();
 $('library-dialog').addEventListener('cancel',e=>{if(libraryRunning){e.preventDefault();libraryStop=true;libraryStatus('当前分析批次完成后停止，已完成结果会保留。');}});
 $('library-stop').onclick=()=>{libraryStop=true;libraryStatus('当前批次完成后停止。');};
+async function uploadReferencePDF(file, collection) {
+ if(file.size>25*1024*1024)throw new Error(file.name+' 超过25 MB');
+ const data=await new Promise((resolve,reject)=>{
+   const reader=new FileReader();
+   reader.onload=()=>resolve(reader.result.split(',')[1]);
+   reader.onerror=()=>reject(new Error('无法读取 PDF'));
+   reader.readAsDataURL(file);
+ });
+ return libraryAPI('/upload',{name:file.name,data,collection});
+}
 $('library-upload').onchange=async e=>{
  const files=Array.from(e.target.files||[]);if(!files.length)return;libraryWorking(true);
- try{for(const file of files){if(file.size>25*1024*1024)throw new Error(file.name+' 超过25 MB');libraryStatus('正在本地索引 '+file.name);const data=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.onerror=()=>reject(new Error('无法读取 PDF'));r.readAsDataURL(file);});await libraryAPI('/upload',{name:file.name,data});}await libraryRefresh();libraryStatus('上传完成。选中论文后点击“分析写作风格”；原文保存在本地，分析会调用 GPT。');}catch(err){libraryStatus(err.message);}finally{e.target.value='';libraryWorking(false);}
+ try{for(const file of files){libraryStatus('正在本地索引 '+file.name);await uploadReferencePDF(file);}await libraryRefresh();libraryStatus('上传完成。选中论文后点击“分析写作风格”；原文保存在本地，分析会调用 GPT。');}catch(err){libraryStatus(err.message);}finally{e.target.value='';libraryWorking(false);}
 };
 $('library-analyze').onclick=async()=>{
  const ids=libraryIds();if(!ids.length){libraryStatus('请先选中要分析的论文（可以多选）。');return;}libraryWorking(true);libraryStop=false;

@@ -269,6 +269,99 @@ def edit_file(folder,state,name,text,expected):
         write(p,raw);state.clear();state.update(original);raise
     return digest(data)
 
+def _prune_empty_dirs(root,directory):
+    cur=directory
+    while cur!=root and cur.is_relative_to(root):
+        try:cur.rmdir()
+        except OSError:break
+        cur=cur.parent
+
+def rename_file(folder,state,old_name,new_name):
+    old_name=path_name(old_name);new_name=path_name(new_name)
+    src=source_path(folder,old_name);dst=source_path(folder,new_name)
+    if old_name not in state['latex'].get('hashes',{}) or not src.is_file():raise ValueError('源文件不存在')
+    if old_name==new_name:return new_name
+    existing_fold={k.casefold():k for k in state['latex'].get('hashes',{})}
+    if new_name.casefold() in existing_fold and existing_fold[new_name.casefold()]!=old_name:
+        raise ValueError('目标文件已存在：'+new_name)
+    if dst.exists() and old_name.casefold()!=new_name.casefold():
+        raise ValueError('目标文件已存在：'+new_name)
+    original=copy.deepcopy(state);src_parent=src.parent
+    dst.parent.mkdir(parents=True,exist_ok=True)
+    if old_name.casefold()==new_name.casefold():
+        tmp=src.with_name(src.name+'.'+uuid.uuid4().hex+'.renametmp')
+        src.replace(tmp);tmp.replace(dst)
+    else:
+        src.replace(dst)
+    try:
+        if state['latex'].get('main')==old_name and new_name.lower().endswith('.tex'):
+            state['latex']['main']=new_name
+        for section in state.get('sections',[]):
+            if section.get('source_file')==old_name:section['source_file']=new_name
+        refresh(folder,state,True)
+    except Exception:
+        src.parent.mkdir(parents=True,exist_ok=True)
+        if dst.exists():
+            if old_name.casefold()==new_name.casefold():
+                tmp=dst.with_name(dst.name+'.'+uuid.uuid4().hex+'.renametmp')
+                dst.replace(tmp);tmp.replace(src)
+            else:
+                dst.replace(src)
+        state.clear();state.update(original);raise
+    _prune_empty_dirs(folder/'latex',src_parent)
+    return new_name
+
+def upload_files(folder,state,entries):
+    if not isinstance(entries,list) or not 0<len(entries)<=100:raise ValueError('单次最多上传 100 个文件')
+    current=files(folder)
+    total=sum(len(v) for v in current.values())
+    existing_fold={k.casefold():k for k in current}
+    staged=[];seen=set()
+    for entry in entries:
+        if not isinstance(entry,dict) or not isinstance(entry.get('data'),str):raise ValueError('上传文件数据无效')
+        name=path_name(entry.get('path'))
+        if name.casefold() in seen:raise ValueError('上传列表中包含重复文件：'+name)
+        seen.add(name.casefold())
+        try:raw=base64.b64decode(entry['data'],validate=True)
+        except Exception:raise ValueError('上传文件编码无效：'+name) from None
+        if len(raw)>MAX_FILE:raise ValueError('单文件最大支持 25 MB：'+name)
+        target_name=existing_fold.get(name.casefold(),name)
+        prev_size=len(current[target_name]) if target_name in current else 0
+        total=total-prev_size+len(raw)
+        if total>MAX_TOTAL:raise ValueError('项目总大小超出 120 MB 上限')
+        staged.append((target_name,source_path(folder,target_name),raw))
+    new_count=sum(1 for name,_,_ in staged if name not in current)
+    if len(current)+new_count>2000:raise ValueError('项目文件过多（最多 2000 个）')
+    original=copy.deepcopy(state);backup_id=uuid.uuid4().hex;written=[]
+    try:
+        for name,dst,raw in staged:
+            prev=dst.read_bytes() if dst.is_file() else None
+            if prev is not None:write(folder/'.latex/history'/backup_id/name,prev)
+            write(dst,raw);written.append((dst,prev))
+        refresh(folder,state,True)
+    except Exception:
+        for dst,prev in reversed(written):
+            if prev is None:
+                try:dst.unlink(missing_ok=True)
+                except OSError:pass
+                _prune_empty_dirs(folder/'latex',dst.parent)
+            else:write(dst,prev)
+        state.clear();state.update(original);raise
+    return [name for name,_,_ in staged]
+
+def delete_file(folder,state,name):
+    name=path_name(name);p=source_path(folder,name)
+    if name not in state['latex'].get('hashes',{}) or not p.is_file():raise ValueError('文件不存在')
+    if name==state['latex'].get('main'):raise ValueError('不能删除当前主文档，请先切换主文档')
+    raw=p.read_bytes();original=copy.deepcopy(state);parent=p.parent
+    write(folder/'.latex/history'/uuid.uuid4().hex/name,raw)
+    p.unlink()
+    try:refresh(folder,state,True)
+    except Exception:
+        write(p,raw);state.clear();state.update(original);raise
+    _prune_empty_dirs(folder/'latex',parent)
+    return name
+
 def export_zip(folder):
     result=io.BytesIO()
     with zipfile.ZipFile(result,'w',zipfile.ZIP_DEFLATED) as z:

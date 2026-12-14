@@ -18,8 +18,74 @@ function blobFromBase64(data){const bytes=Uint8Array.from(atob(data),c=>c.charCo
 function showPDF(){const exists=!!pdf;$('document').hidden=!exists;$('drop').hidden=exists;$('split').disabled=!exists||busy;$('remove').hidden=true;if(pdf){$('filename').textContent=pdf.name;$('filesize').textContent=(pdf.blob.size/1024/1024).toFixed(2)+' MB · 本地原始 PDF';$('preview').href=pdf.url;}else $('preview').removeAttribute('href');if(typeof renderLatexProject==='function')renderLatexProject();}
 async function loadProject(id){const result=await localAPI('/api/workspaces/'+encodeURIComponent(id));if(pdf)URL.revokeObjectURL(pdf.url);bindProject(result.state);pdf=result.pdfData?{name:project.pdfName,data:result.pdfData,blob:blobFromBase64(result.pdfData),remote:null}:null;if(pdf)pdf.url=URL.createObjectURL(pdf.blob);folder=result.folder;storageFailed=false;showPDF();renderSections();renderChat({latest:true});$('folder-path').textContent=folder;$('save-indicator').textContent='已从本地文件夹载入';updateImportStatus();await refreshLibrary();}
 async function createProject(){const id=W.uid();bindProject({format:'paper-local-v1',id,name:'Untitled Project',created:new Date().toISOString(),revision:0,sections:[],general:blankGeneral(),selected:-1,pdfName:''});if(pdf)URL.revokeObjectURL(pdf.url);pdf=null;showPDF();renderSections();renderChat();await persist();await refreshLibrary();}
+let conversationMode = 'revise';
+function setConversationMode(mode) {
+  conversationMode = mode;
+  $('mode-revise').setAttribute('aria-pressed', String(mode === 'revise'));
+  $('mode-discuss').setAttribute('aria-pressed', String(mode === 'discuss'));
+  $('prompt').placeholder = mode === 'discuss' ? '想讨论、查证或比较什么？' : '想从哪里开始修改？';
+}
+setConversationMode('revise');
+$('mode-revise').onclick = () => { if (!busy) setConversationMode('revise'); };
+$('mode-discuss').onclick = () => { if (!busy) setConversationMode('discuss'); };
+
+const humanizerSkill = 'academic_humanizer';
+const humanizerPrompt = '请按学术去 AI 味规范处理当前章节，删减空泛措辞，核对论断与证据，并保留数字、公式、符号和引用。';
+let humanizerDraft = null;
+function hasHumanizerDraft() {
+  return humanizerDraft && humanizerDraft.thread === active() &&
+    humanizerDraft.conversationId === active()?.conversationId;
+}
+function renderHumanizerSkill() {
+  $('humanizer-skill').hidden = !hasHumanizerDraft();
+  $('humanizer-remove').disabled = busy;
+}
+function mountHumanizerSkill() {
+  if (busy || loadingFile) return;
+  if (!selected()) {
+    localStatus('请先选择要审查的章节。');
+    return;
+  }
+  const prompt = $('prompt');
+  if (!hasHumanizerDraft()) {
+    const inserted = !prompt.value.split('\n\n').includes(humanizerPrompt);
+    humanizerDraft = {thread: active(), conversationId: active().conversationId, inserted};
+    if (inserted) {
+      prompt.value = [prompt.value.trim(), humanizerPrompt].filter(Boolean).join('\n\n');
+      prompt.dispatchEvent(new Event('input', {bubbles: true}));
+    }
+    renderHumanizerSkill();
+  }
+  prompt.focus();
+}
+$('humanizer-remove').onclick = () => {
+  if (busy) return;
+  const prompt = $('prompt');
+  if (hasHumanizerDraft() && humanizerDraft.inserted) {
+    prompt.value = prompt.value.split('\n\n').filter(part => part !== humanizerPrompt).join('\n\n');
+    prompt.dispatchEvent(new Event('input', {bubbles: true}));
+  }
+  humanizerDraft = null;
+  renderHumanizerSkill();
+  prompt.focus();
+};
+
+function reviseFromDiscussion(entry) {
+  if (busy || loadingFile || !active()) return;
+  const prompt = $('prompt');
+  const instruction = [
+    '请根据以下讨论和当前稿，给出可以审阅的修改建议。',
+    entry.request && '讨论问题：'+entry.request.slice(0, 2000),
+    '讨论内容：'+entry.text.slice(0, 6000),
+  ].filter(Boolean).join('\n\n');
+  setConversationMode('revise');
+  prompt.value = [prompt.value.trim(), instruction].filter(Boolean).join('\n\n');
+  prompt.dispatchEvent(new Event('input', {bubbles:true}));
+  prompt.focus();
+}
+
 const previousSetBusy=setBusy;
-setBusy=function(value){previousSetBusy(value);['prompt','new-conversation','conversation-picker','project-picker','new','reload-project','import-backup','prepare-section','draft-edit','versions-button','download-section','review-pending','save-section','accept-proposal','discard-proposal'].forEach(id=>$(id).disabled=value);if(!value)renderChat();else document.querySelectorAll('.adopt-button').forEach(b=>b.disabled=true);};
+setBusy=function(value){previousSetBusy(value);['prompt','mode-revise','mode-discuss','new-conversation','conversation-picker','project-picker','new','reload-project','import-backup','prepare-section','draft-edit','versions-button','download-section','review-pending','save-section','accept-proposal','discard-proposal'].forEach(id=>$(id).disabled=value);if(!value)renderChat();else document.querySelectorAll('.adopt-button, .discussion-revise-button').forEach(b=>b.disabled=true);};
 let renderedChatKey=null;
 function renderChat({latest=false}={}){
   const messages=$('messages'),key=JSON.stringify([project?.id,selected()?.id||'general',active()?.conversationId,W.conversationStart(active())]);
@@ -29,12 +95,13 @@ function renderChat({latest=false}={}){
   const chat=W.currentChat(active());$('new-conversation').disabled=busy||!project;$('welcome').hidden=!!chat.length;
   for(const entry of chat)renderEntry(entry);
   restoreAgentActivity();$('prompt').value=active()?.input||'';
+  renderHumanizerSkill();
   // Open conversations at the latest message; preserve history reading on ordinary redraws.
   const top=position??messages.scrollHeight;
   if(messages.scrollTo)messages.scrollTo({top,behavior:'instant'});else messages.scrollTop=top;
   renderedChatKey=key;
 }
-function renderEntry(entry){const el=document.createElement('article');el.className='message '+(entry.role==='user'?'user':'model');const label=document.createElement('div');label.className='who';label.textContent=entry.role==='user'?'你':(entry.provider==='openai'?'OpenAI · ':entry.provider==='gcp'?'GCP · ':'GEMINI API · ')+(entry.model?.replace('models/','')||'修改建议');const body=document.createElement('div');body.className='body';DraftMarkdown.mount(body,entry.text);el.append(label);if(entry.agent?.styleReferences?.initial?.papers?.length){const refs=document.createElement('p');refs.className='reading-trace';refs.textContent='写作参考：'+entry.agent.styleReferences.initial.papers.map(p=>p.name).join('、');el.append(refs);}if(entry.agent){const details=document.createElement('details');details.className='reading-trace';details.open=true;const summary=document.createElement('summary');const trace=entry.agent.trace||[];const skills=[...new Set(trace.filter(e=>e.tool&&e.tool!=='return_evidence').map(e=>e.tool))];summary.textContent='Agent 执行过程 · '+(skills.length?'Skills: '+skills.join(' · '):'未调用工具');const pre=document.createElement('pre');pre.textContent=[...(entry.agent.activity||[]).map(e=>({elapsed:e.elapsed,text:'→ '+(window.DraftLanguage?.systemText(e.message)??e.message)})),...trace.map(e=>({elapsed:e.elapsed||0,text:traceLabel(e)}))].sort((a,b)=>a.elapsed-b.elapsed).map(e=>e.text).join('\n')||(entry.agent.styleReferences?.initial?'已提供所选论文的风格范例；没有发送整篇参考 PDF。':'没有读取其他章节或 PDF。');const tokens=entry.agent.usage?.promptTokenCount;if(Number.isFinite(tokens))pre.textContent+='\n写作模型累计输入：'+tokens+' tokens';const gptTokens=entry.agent.assistantUsage?.input_tokens;if(Number.isFinite(gptTokens))pre.textContent+='\nGPT 查证累计输入：'+gptTokens+' tokens · '+entry.agent.assistantCalls+' 次调用';details.append(summary,pre);el.append(details);}el.append(body);if(entry.role==='model'){const copy=document.createElement('button');copy.textContent='复制';copy.onclick=()=>navigator.clipboard.writeText(entry.text).catch(()=>localStatus('请选中文字手动复制。'));el.append(copy);if(selected()){const apply=document.createElement('button');apply.className='adopt-button';apply.textContent=selected().format==='latex'?'查看 LaTeX 修改稿':'交给 ChatGPT 整理写回';apply.disabled=busy||entry.canAdopt===false;if(entry.canAdopt===false)apply.textContent='回复未完成，请先继续';apply.onclick=()=>prepareProposal(entry);el.append(apply);if(selected().format==='latex'){const adopt=document.createElement('button');adopt.className='adopt-button';adopt.textContent='采用当前 LaTeX 修改稿';adopt.disabled=busy||entry.canAdopt===false;adopt.onclick=()=>adoptLatexRevision(entry);el.append(adopt);}}}$('messages').append(el);return el;}
+function renderEntry(entry){const el=document.createElement('article');el.className='message '+(entry.role==='user'?'user':'model');const label=document.createElement('div');label.className='who';label.textContent=entry.role==='user'?'你':entry.provider==='antigravity'?'Antigravity CLI':(entry.provider==='opencode'?'OpenCode API · ':entry.provider==='sub2api'?'Sub2API · ':entry.provider==='openai'?'OpenAI · ':entry.provider==='gcp'?'GCP · ':'GEMINI API · ')+(entry.model?.replace('models/','')||'修改建议');if(entry.role==='model'&&entry.mode==='discuss')label.textContent+=' · 仅讨论';const body=document.createElement('div');body.className='body';DraftMarkdown.mount(body,entry.text);el.append(label);if(entry.agent?.styleReferences?.initial?.papers?.length){const refs=document.createElement('p');refs.className='reading-trace';refs.textContent='写作参考：'+entry.agent.styleReferences.initial.papers.map(p=>p.name).join('、');el.append(refs);}if(entry.agent){const details=document.createElement('details');details.className='reading-trace';details.open=true;const summary=document.createElement('summary');const trace=entry.agent.trace||[];const skills=[...new Set(trace.filter(e=>e.tool&&e.tool!=='return_evidence').map(e=>e.tool))];summary.textContent='Agent 执行过程 · '+(skills.length?'Skills: '+skills.join(' · '):'未调用工具');const pre=document.createElement('pre');pre.textContent=[...(entry.agent.activity||[]).map(e=>({elapsed:e.elapsed,text:'→ '+(window.DraftLanguage?.systemText(e.message)??e.message)})),...trace.map(e=>({elapsed:e.elapsed||0,text:traceLabel(e)}))].sort((a,b)=>a.elapsed-b.elapsed).map(e=>e.text).join('\n')||(entry.agent.styleReferences?.initial?'已提供所选论文的风格范例；没有发送整篇参考 PDF。':'没有读取其他章节或 PDF。');const tokens=entry.agent.usage?.promptTokenCount;if(Number.isFinite(tokens))pre.textContent+='\n写作模型累计输入：'+tokens+' tokens';const gptTokens=entry.agent.assistantUsage?.input_tokens;if(Number.isFinite(gptTokens))pre.textContent+='\nGPT 查证累计输入：'+gptTokens+' tokens · '+entry.agent.assistantCalls+' 次调用';details.append(summary,pre);el.append(details);}el.append(body);if(entry.role==='model'){const copy=document.createElement('button');copy.className='copy-reply-button';copy.textContent='复制';copy.onclick=()=>navigator.clipboard.writeText(entry.text).catch(()=>localStatus('请选中文字手动复制。'));el.append(copy);if(entry.mode==='discuss'){const revise=document.createElement('button');revise.type='button';revise.className='discussion-revise-button';revise.textContent='按此思路改稿';revise.disabled=busy;revise.onclick=()=>reviseFromDiscussion(entry);el.append(revise);}else if(selected()){const apply=document.createElement('button');apply.className='adopt-button';apply.textContent=isHumanizerReply(entry)?'查看学术去 AI 味修改稿':selected().format==='latex'?'查看 LaTeX 修改稿':'交给 ChatGPT 整理写回';apply.disabled=busy||entry.mode==='discuss'||entry.canAdopt===false;if(entry.canAdopt===false)apply.textContent='回复未完成，请先继续';apply.onclick=()=>prepareProposal(entry);el.append(apply);if(selected().format==='latex'&&!isHumanizerReply(entry)){const adopt=document.createElement('button');adopt.className='adopt-button';adopt.textContent='采用当前 LaTeX 修改稿';adopt.disabled=busy||entry.mode==='discuss'||entry.canAdopt===false;adopt.onclick=()=>adoptLatexRevision(entry);el.append(adopt);}}}$('messages').append(el);return el;}
 renderSections=function(){const list=$('section-list');list.replaceChildren();[{title:'全文讨论'},...sections].forEach((s,i)=>{const b=document.createElement('button');b.className='section-item'+(selectedSection===i-1?' active':'');b.textContent=s.title+(i>0&&s.initialized&&!project?.latex?' · v'+s.versions.length:'');b.disabled=busy;b.onclick=async()=>{if(busy)return;if(active())active().input=$('prompt').value;selectedSection=i-1;renderSections();renderChat();await persist();localStatus(selected()?'当前文件：'+selected().filename:'全文讨论不会改写任何章节文件。');};list.append(b);});$('edit-section').hidden=selectedSection<0;$('export-sections').hidden=!!project?.latex||!sections.length;$('context').textContent=selected()?selected().filename+' · 独立对话':'全文讨论';updateImportStatus();renderDraft();};
 function renderDraft(){const s=selected();$('draft-panel').hidden=!s;if(!s)return;$('draft-name').textContent=s.source_file||s.filename;$('draft-meta').textContent=s.initialized?'当前版本 v'+s.versions.length+' · '+s.text.length+' 字符':'待提取原稿 · PDF 第 '+s.start_page+'–'+s.end_page+' 页';$('prepare-section').hidden=s.initialized;renderSource($('draft-preview'),s.initialized?(s.text||'（本章节为空，可开始起草）'):'首次发送前将由 ChatGPT 提取并保存原文。');$('pending-bar').hidden=!s.pending;}
 async function operation(label,fn,timeout=390000){if(busy)return;setBusy(true);controller=new AbortController();const timer=timeout?setTimeout(()=>controller.abort(),timeout):null;localStatus(label);try{return await fn(controller.signal);}catch(e){localStatus(e.name==='AbortError'?'操作已停止或超时；已保存的稿件与版本保留，未完成的提取可继续。':e.message);return null;}finally{clearTimeout(timer);controller=null;setBusy(false);}}
@@ -43,7 +110,10 @@ async function maintainRequest(task,text,schema,signal,extra=[]){
   const query=new URLSearchParams({workspaceId:project.id,task});
   const config=await localAPI('/api/agent-files/context?'+query,{headers:{'X-Draft-Instructions':'1'},signal});
   const content=[{type:'input_text',text},...extra,{type:'input_text',text:'Project 记忆（人工维护，提取原文时不得据此改写）：'+JSON.stringify(config.memory)}];
-  const r=await fetch('https://api.openai.com/v1/responses',{method:'POST',headers:{Authorization:'Bearer '+$('openai-key').value.trim(),'Content-Type':'application/json'},signal:AbortSignal.any([signal,AbortSignal.timeout(180000)]),body:JSON.stringify({model:$('openai-model').value.trim(),store:false,max_output_tokens:16000,instructions:config.instructions,input:[{role:'user',content}],text:{format:{type:'json_schema',name:'section_document',strict:true,schema}}})});
+  const request={max_output_tokens:16000,instructions:config.instructions,input:[{role:'user',content}],
+    text:{format:{type:'json_schema',name:'section_document',strict:true,schema}}};
+  const r=await fetch('/api/openai/maintain',{method:'POST',headers:{'X-Draft-Instructions':'1','Content-Type':'application/json'},
+    signal:AbortSignal.any([signal,AbortSignal.timeout(185000)]),body:JSON.stringify({config:assistantConfig(),request})});
   return parseStructured(await jsonResponse(r,'OpenAI'));
 }
 
@@ -94,7 +164,8 @@ function showVersion(){const v=selected()?.versions.find(v=>v.id===$('version-pi
 $('version-picker').onchange=showVersion;$('close-versions').onclick=()=>$('versions-dialog').close();
 $('restore-version').onclick=async()=>{const s=selected(),v=s?.versions.find(v=>v.id===$('version-picker').value);if(!v||busy||!sectionSourceReady(s,$('version-notice')))return;W.commit(s,v.text,'恢复历史版本 '+v.id);s.pending=null;if(await persist()){$('versions-dialog').close();renderSections();localStatus('已恢复为当前稿，原有历史版本全部保留。');}};
 async function adoptLatexRevision(entry){
-  const s=selected();if(!s||s.format!=='latex'||busy||entry.canAdopt===false||!sectionSourceReady(s))return;
+  const s=selected();if(!s||s.format!=='latex'||busy||entry.mode==='discuss'||entry.canAdopt===false||!sectionSourceReady(s))return;
+  if (isHumanizerReply(entry)) return prepareProposal(entry);
   await operation('正在采用 LaTeX 修改稿…',async()=>{
     const pending=W.latexRevision(s,entry);
     const previous={text:s.text,initialized:s.initialized,versions:W.copy(s.versions),pending:s.pending};
@@ -103,20 +174,92 @@ async function adoptLatexRevision(entry){
     renderSections();localStatus('已写入 '+(s.source_file||s.filename)+' · v'+s.versions.length+'。点击“编译 PDF”即可更新预览。');
   });
 }
-async function prepareProposal(entry){const s=selected();if(!s||busy||entry.canAdopt===false)return;if(s.format==='latex'){await operation('正在准备 LaTeX 修改稿…',async()=>{const pending=W.latexRevision(s,entry);if(s.pending&&!confirm('已有一份待确认稿，是否替换？'))return;s.pending=pending;if(!await persist())return;renderDraft();openProposal();});return;}if(!hasOpenai())return;if(s.pending&&!confirm('已有一份待确认稿，是否用新的整理结果替换？'))return;await operation('ChatGPT 正在把建议整理成完整章节稿…',async signal=>{if(!s.initialized)await extractDraft(s,signal);const result=await maintainRequest('apply_revision',JSON.stringify({file:s.filename,current_text:s.text,selected_gemini_response:entry.text,request:entry.request||'',response_based_on:entry.baseVersion,current_version:s.versions.at(-1)?.id}),draftSchema,signal);if(typeof result.text!=='string')throw new Error('未返回完整修改稿');s.pending={...W.proposal(s,result.text,entry.id),notes:result.notes};await persist();renderDraft();openProposal();});}
-function openProposal(){const s=selected();if(!s?.pending)return;renderSource($('proposal-before'),s.text||'（空稿）');$('proposal-after').value=s.pending.text;$('proposal-note').textContent=s.filename+' · 确认后写入新版本。\n'+(s.pending.notes||'');setEditorPreview('proposal',false);$('proposal-dialog').showModal();}
+function isHumanizerReply(entry) {
+  return entry.agent?.context?.skills?.includes(humanizerSkill) === true;
+}
+function humanizerMarkdownProposal(section, entry) {
+  if (!entry.baseVersion || entry.baseVersion !== section.versions.at(-1)?.id) {
+    throw new Error('当前稿已变化，请重新生成修改稿。');
+  }
+  const blocks = [...entry.text.matchAll(/^(\x60{3,}|~{3,})(?:markdown|md)[ \t]*\r?\n([\s\S]*?)^\1[ \t]*$/gmi)];
+  if (blocks.length !== 1 || !blocks[0][2].trim()) {
+    throw new Error('学术去 AI 味未返回可审阅的完整 Markdown 稿。');
+  }
+  return W.proposal(section, blocks[0][2], entry.id);
+}
+function renderHumanizerGuard() {
+  const guard = $('humanizer-guard');
+  const section = selected();
+  guard.replaceChildren();
+  guard.hidden = !section?.pending?.humanizer;
+  if (guard.hidden) return;
+  const changes = TightenCore.analyzeHumanizerChanges(section.text, $('proposal-after').value);
+  const groups = [
+    ['引用变动', changes.citations], ['标签或交叉引用变动', changes.references],
+    ['公式变动', changes.formulas], ['数值变动', changes.numbers],
+  ].filter(([, items]) => items.length);
+  guard.classList.toggle('has-warning', groups.length > 0);
+  guard.textContent = groups.length ? '学术去 AI 味护栏发现变动，请在采用前核对。' : '学术去 AI 味护栏未检测到引用、标签、公式或数值变动。';
+  if (groups.length) {
+    const list = document.createElement('ul');
+    for (const [label, items] of groups) {
+      const item = document.createElement('li');
+      item.textContent = label + ' · ' + items.join(' | ');
+      list.append(item);
+    }
+    guard.append(list);
+  }
+}
+async function prepareProposal(entry) {
+  const s = selected();
+  if (!s || busy || entry.mode === 'discuss' || entry.canAdopt === false) return;
+  const humanizer = isHumanizerReply(entry);
+  if (s.format === 'latex' || humanizer) {
+    await operation(humanizer ? '正在准备学术去 AI 味修改稿…' : '正在准备 LaTeX 修改稿…', async () => {
+      const pending = s.format === 'latex' ? W.latexRevision(s, entry) : humanizerMarkdownProposal(s, entry);
+      if (s.pending && !confirm('已有一份待确认稿，是否替换？')) return;
+      if (humanizer) pending.humanizer = true;
+      s.pending = pending;
+      if (!await persist()) return;
+      renderDraft();
+      openProposal();
+    });
+    return;
+  }
+  if (!hasOpenai() || (s.pending && !confirm('已有一份待确认稿，是否用新的整理结果替换？'))) return;
+  await operation('ChatGPT 正在把建议整理成完整章节稿…', async signal => {
+    if (!s.initialized) await extractDraft(s, signal);
+    const result = await maintainRequest('apply_revision', JSON.stringify({
+      file: s.filename, current_text: s.text, selected_gemini_response: entry.text,
+      request: entry.request || '', response_based_on: entry.baseVersion, current_version: s.versions.at(-1)?.id,
+    }), draftSchema, signal);
+    if (typeof result.text !== 'string') throw new Error('未返回完整修改稿');
+    s.pending = {...W.proposal(s, result.text, entry.id), notes: result.notes};
+    await persist();
+    renderDraft();
+    openProposal();
+  });
+}
+function openProposal(){const s=selected();if(!s?.pending)return;renderSource($('proposal-before'),s.text||'（空稿）');$('proposal-after').value=s.pending.text;$('proposal-note').textContent=s.filename+' · 确认后写入新版本。\n'+(s.pending.notes||'');renderHumanizerGuard();setEditorPreview('proposal',false);$('proposal-dialog').showModal();}
+$('proposal-after').addEventListener('input', renderHumanizerGuard);
 $('review-pending').onclick=openProposal;$('close-proposal').onclick=async()=>{if(selected()?.pending)selected().pending.text=$('proposal-after').value;await persist();$('proposal-dialog').close();};
 $('proposal-dialog').addEventListener('cancel',e=>{e.preventDefault();$('close-proposal').onclick();});
 $('accept-proposal').onclick=async()=>{if(busy)return;const s=selected();if(!s?.pending||!sectionSourceReady(s,$('proposal-note')))return;try{s.pending.text=$('proposal-after').value;W.accept(s);if(await persist()){$('proposal-dialog').close();renderSections();localStatus('已写入 '+s.filename+' · v'+s.versions.length+'。下一轮 写作 Agent 将读取这个版本。');}}catch(e){localStatus(e.message);$('proposal-note').textContent=e.message;}};
 $('discard-proposal').onclick=async()=>{if(selected())selected().pending=null;await persist();$('proposal-dialog').close();renderDraft();};
-$('form').onsubmit=async e=>{e.preventDefault();if(busy||loadingFile||!sectionSourceReady(selected()))return;clearTimeout(inputTimer);const request=$('prompt').value.trim();if(!request)return;if(!project)await createProject();let writer;try{writer=writerConfig();}catch(error){status(error.message);$('dialog').showModal();return;}const target=selected(),thread=active();thread.input=request;
-  if(target&&!target.initialized){if(!hasOpenai())return;await operation('ChatGPT 正在准备章节原稿…',async signal=>{await extractDraft(target,signal);openEditor(target);localStatus('已提取并保存初始稿。请核对原文，再次点击发送即可交给 写作 Agent。');});return;}
-  await operation('写作 Agent 正在阅读当前章节…',async signal=>{
+$('form').onsubmit=async e=>{e.preventDefault();if(busy||loadingFile||!sectionSourceReady(selected()))return;clearTimeout(inputTimer);const request=$('prompt').value.trim(),mode=conversationMode;if(!request)return;if(!project)await createProject();let writer;try{writer=writerConfig();}catch(error){status(error.message);$('dialog').showModal();return;}const target=selected(),thread=active();thread.input=request;
+  if(mode==='revise'&&target&&!target.initialized){if(!hasOpenai())return;await operation('ChatGPT 正在准备章节原稿…',async signal=>{await extractDraft(target,signal);openEditor(target);localStatus('已提取并保存初始稿。请核对原文，再次点击发送即可交给 写作 Agent。');});return;}
+  await operation(mode==='discuss'?'正在准备讨论…':'写作 Agent 正在阅读当前章节…',async signal=>{
     if(!await persist())throw new Error('请先解决本地保存问题，再继续写作。');
-    const result=await runWritingAgent(writer,request,signal);
-    thread.chat.push({id:W.uid(),role:'user',text:request,at:new Date().toISOString()},{id:W.uid(),role:'model',text:result.answer,provider:result.provider,model:result.model,reasoningEffort:result.reasoningEffort,request,canAdopt:result.finishReason==='STOP',baseVersion:result.baseVersion,selection:result.selection,agent:{runId:result.runId,trace:result.trace,activity:result.activity,usage:result.usage,context:result.context,modelCalls:result.modelCalls,assistantCalls:result.assistantCalls,assistantUsage:result.assistantUsage,evidence:result.evidence,styleReferences:result.styleReferences},at:new Date().toISOString()});
+    const skills = hasHumanizerDraft() ? [humanizerSkill] : [];
+    const result=await runWritingAgent(writer,request,signal,mode,skills);
+    if (skills.length) humanizerDraft = null;
+    thread.chat.push({id:W.uid(),role:'user',mode,text:request,at:new Date().toISOString()},{id:W.uid(),role:'model',mode,text:result.answer,provider:result.provider,model:result.model,reasoningEffort:result.reasoningEffort,request,canAdopt:mode==='revise'&&result.finishReason==='STOP',baseVersion:result.baseVersion,selection:result.selection,agent:{runId:result.runId,trace:result.trace,activity:result.activity,usage:result.usage,context:result.context,modelCalls:result.modelCalls,assistantCalls:result.assistantCalls,assistantUsage:result.assistantUsage,evidence:result.evidence,styleReferences:result.styleReferences},at:new Date().toISOString()});
     thread.input='';await persist();renderChat();window.DraftPreferences?.afterTurn(result);$('messages').lastElementChild?.scrollIntoView({block:'end',behavior:'smooth'});
-    localStatus(result.finishReason==='STOP'?(target?.format==='latex'?'回复已保存。可点击“采用当前 LaTeX 修改稿”直接保存，或点击“查看 LaTeX 修改稿”先核对。':'回复已保存。需要采用时点击“交给 ChatGPT 整理写回”。'):'回复可能未完成，请让 Agent 继续后再整理写回。');
+    if (mode === 'revise' && skills.length && result.finishReason === 'STOP') {
+      localStatus('学术去 AI 味回复已保存。请打开修改稿核对。');
+      return;
+    }
+    localStatus(mode==='discuss'?'讨论已保存。可点击“按此思路改稿”继续。':result.finishReason==='STOP'?(target?.format==='latex'?'回复已保存。可点击“采用当前 LaTeX 修改稿”直接保存，或点击“查看 LaTeX 修改稿”先核对。':'回复已保存。需要采用时点击“交给 ChatGPT 整理写回”。'):'回复可能未完成，请让 Agent 继续后再整理写回。');
   });};
 
 function updateImportStatus(){
