@@ -1,5 +1,5 @@
 """Local reference papers and cached, source-anchored writing-style examples."""
-import hashlib,json,re,threading,uuid
+import hashlib,json,re,shutil,threading,uuid
 from file_lock import lock_file
 from pathlib import Path
 import pymupdf
@@ -8,6 +8,10 @@ BASE=Path(__file__).resolve().parent
 ROOT=BASE/'style-library'
 LOCK=threading.RLock()
 ANALYZING=set()
+DEFAULT_COLLECTION='default'
+COLLECTION_LIMIT=100
+AUTO_AUTHOR_THRESHOLD=5
+NON_AUTHOR_WORDS={'university','institute','college','department','school','laboratory','lab','center','centre','abstract','introduction','proceedings','conference','workshop','journal','arxiv','preprint','correspondence','equal','contribution','github','google','microsoft','meta','alibaba','tencent','baidu','huawei','bytedance','mit','stanford','berkeley','cmu','eth','china','usa','uk','email','keywords','index','terms'}
 ROLES={'background':'背景与重要性','gap':'研究缺口','motivation':'动机与问题','contribution':'贡献概述','method':'方法解释','experiment':'实验设置','result':'结果解读','limitation':'局限与讨论','conclusion':'结论与总结'}
 
 def write(path,data):
@@ -25,9 +29,211 @@ def read(root,pid):
     return json.loads(path.read_text())
 def summary(p):
     return {k:p[k] for k in ['id','name','pages','paragraphs','batches','done','status']}
+
+
+def _clean_author_name(raw):
+    text=re.sub(r'[\d\*†‡§¶#@]+',' ',str(raw or ''))
+    text=re.sub(r'\s+',' ',text).strip(' ,;:.()[]')
+    if not 4<=len(text)<=50:return None
+    parts=text.split()
+    if not 2<=len(parts)<=4:return None
+    if any(p.lower().strip('.') in NON_AUTHOR_WORDS for p in parts):return None
+    if not all(re.fullmatch(r"[A-Za-z][A-Za-z'\.-]*",p) for p in parts):return None
+    return ' '.join(p[0].upper()+p[1:] if len(p)>1 else p.upper() for p in parts)
+
+
+def extract_paper_authors(doc, filename=''):
+    found=[]
+    seen=set()
+    def add(candidate):
+        cleaned=_clean_author_name(candidate)
+        if not cleaned:return
+        norm=cleaned.casefold()
+        if norm not in seen:
+            seen.add(norm);found.append(cleaned)
+    # 1. PDF metadata author field
+    meta_author=(getattr(doc,'metadata',None) or {}).get('author') or ''
+    for part in re.split(r'\s*(?:,|;|\band\b|&)\s*',meta_author):
+        add(part)
+    # 2. Filename prefix like HongxinWei_ICML2022_... or XuefengDu_NeurIPS2023_...
+    stem=Path(filename or '').stem
+    first_token=stem.split('_')[0] if '_' in stem else ''
+    camel=re.sub(r'(?<=[a-z])(?=[A-Z])',' ',first_token)
+    if camel!=first_token:add(camel)
+    # 3. First page header before Abstract
+    if len(doc)>0:
+        first_page=doc[0].get_text('text')[:2200]
+        head=re.split(r'(?im)^\s*(?:abstract|摘要)\b',first_page)[0]
+        for line in head.splitlines()[1:10]:
+            if '@' in line or 'http' in line.lower():continue
+            for part in re.split(r'\s*(?:,|;|\band\b|&|·)\s*',line):
+                add(part)
+            if len(found)>=8:break
+    return found[:12]
+
+
+def _paper_authors(paper):
+    if isinstance(paper.get('authors'),list) and paper['authors']:
+        return paper['authors']
+    stem=Path(paper.get('name','')).stem
+    first_token=stem.split('_')[0] if '_' in stem else ''
+    camel=re.sub(r'(?<=[a-z])(?=[A-Z])',' ',first_token)
+    cleaned=_clean_author_name(camel) if camel!=first_token else None
+    return [cleaned] if cleaned else []
+
+
+def auto_group_authors(root, threshold=AUTO_AUTHOR_THRESHOLD):
+    """When >= threshold papers in the default library share an author, auto-create/assign an author collection."""
+    with LOCK:
+        state=_collection_state(root)
+        names=state.setdefault('names',{})
+        assignments=state.setdefault('assignments',{})
+        auto_map=state.setdefault('auto_authors',{})
+        # Clean stale auto_authors whose collections were deleted by user
+        for norm,cid in list(auto_map.items()):
+            if cid not in names:del auto_map[norm]
+        all_items=catalog(root)
+        default_papers=[]
+        author_counts={}
+        author_display={}
+        for item in all_items:
+            group=assignments.get(item['id'])
+            in_default=group not in names
+            full=read(root,item['id'])
+            authors=_paper_authors(full)
+            if in_default:
+                default_papers.append((item['id'],authors))
+                for a in authors:
+                    norm=a.casefold()
+                    author_counts.setdefault(norm,[]).append(item['id'])
+                    author_display.setdefault(norm,a)
+        grouped=[]
+        changed=False
+        # First assign default papers whose author already has an existing auto collection
+        for pid,authors in default_papers:
+            if pid in assignments and assignments[pid] in names:continue
+            for a in authors:
+                cid=auto_map.get(a.casefold())
+                if cid and cid in names:
+                    assignments[pid]=cid
+                    changed=True
+                    break
+        # Recompute remaining default counts for brand-new auto author collections
+        rem_counts={}
+        for pid,authors in default_papers:
+            if pid in assignments and assignments[pid] in names:continue
+            for a in authors:
+                rem_counts.setdefault(a.casefold(),[]).append(pid)
+        for norm,pids in sorted(rem_counts.items(),key=lambda kv:(-len(kv[1]),kv[0])):
+            unassigned=[pid for pid in pids if assignments.get(pid) not in names]
+            if len(unassigned)<threshold:continue
+            if len(names)>=COLLECTION_LIMIT:break
+            display=author_display[norm]
+            existing_id=next((cid for cid,cname in names.items() if cname.casefold()==display.casefold()),None)
+            if existing_id:
+                cid=existing_id
+            else:
+                cid=uuid.uuid4().hex
+                names[cid]=display
+            auto_map[norm]=cid
+            for pid in unassigned:
+                assignments[pid]=cid
+            grouped.append({'id':cid,'name':names[cid],'author':display,'count':len(unassigned)})
+            changed=True
+        if changed:
+            write(Path(root)/'collections.json',state)
+        return grouped
+def delete_paper(root, pid):
+    folder=paper_path(root,pid)
+    with LOCK:
+        if pid in ANALYZING:raise ValueError('这篇论文正在分析，请稍候')
+        if not folder.exists():raise ValueError('参考论文不存在，请刷新文献库')
+        shutil.rmtree(folder)
+        state=_collection_state(root)
+        if state['assignments'].pop(pid,None) is not None:
+            write(Path(root)/'collections.json',state)
+    return {'deleted':pid}
+
+
 def catalog(root=ROOT):
     Path(root).mkdir(parents=True,exist_ok=True)
     return [summary(read(root,p.name)) for p in sorted(Path(root).iterdir()) if re.fullmatch('[0-9a-f]{64}',p.name) and not p.is_symlink() and (p/'paper.json').exists()]
+
+
+def _collection_state(root):
+    path=Path(root)/'collections.json'
+    if path.is_symlink():
+        raise ValueError('文献库配置路径无效')
+    return json.loads(path.read_text()) if path.exists() else {'names':{},'assignments':{}}
+
+
+def collections(root):
+    state=_collection_state(root)
+    items=catalog(root)
+    for paper in items:
+        group=state['assignments'].get(paper['id'])
+        paper['collection']=group if group in state['names'] else DEFAULT_COLLECTION
+    groups=[{'id':DEFAULT_COLLECTION,'name':'默认文献库'}]
+    groups.extend({'id':ident,'name':name} for ident,name in state['names'].items())
+    return {'collections':groups,'items':items}
+
+
+def require_collection(root, ident):
+    if not isinstance(ident,str) or (ident!=DEFAULT_COLLECTION and ident not in _collection_state(root)['names']):
+        raise ValueError('文献库不存在，请刷新列表')
+
+
+def paper_ids(root, ids, *, minimum=0, limit=100):
+    if (not isinstance(ids,list) or not minimum<=len(ids)<=limit
+            or any(not isinstance(pid,str) for pid in ids) or len(set(ids))!=len(ids)):
+        raise ValueError('参考论文选择无效')
+    for pid in ids:
+        try:
+            read(root,pid)
+        except FileNotFoundError:
+            raise ValueError('参考论文不存在，请刷新文献库') from None
+    return ids
+
+
+def update_collection(root, action, *, ident=None, name=None, ids=None):
+    with LOCK:
+        state=_collection_state(root)
+        names=state['names']
+        assignments=state['assignments']
+        if action in ('create','rename'):
+            name=name.strip() if isinstance(name,str) else ''
+            if not name or len(name)>120 or any(ord(char)<32 for char in name):
+                raise ValueError('文献库名称应为 1–120 字符')
+            if name in ('默认文献库','Default library') or any(
+                key!=ident and existing.casefold()==name.casefold() for key,existing in names.items()
+            ):
+                raise ValueError('已存在同名文献库')
+        if action=='create':
+            if len(names)>=COLLECTION_LIMIT:
+                raise ValueError('已达到文献库数量上限')
+            ident=uuid.uuid4().hex
+            names[ident]=name
+        elif action in ('rename','delete'):
+            if not isinstance(ident,str) or ident not in names:
+                raise ValueError('请选择可管理的文献库')
+            if action=='rename':
+                names[ident]=name
+            else:
+                del names[ident]
+                state['assignments']={pid:group for pid,group in assignments.items() if group!=ident}
+                ident=DEFAULT_COLLECTION
+        elif action=='move':
+            require_collection(root,ident)
+            for pid in paper_ids(root,ids,minimum=1):
+                if ident==DEFAULT_COLLECTION:
+                    assignments.pop(pid,None)
+                else:
+                    assignments[pid]=ident
+        else:
+            raise ValueError('未知文献库操作')
+        write(Path(root)/'collections.json',state)
+        return ident
+
 def ingest(raw,name,root=ROOT):
     if not isinstance(raw,bytes) or not 0<len(raw)<=25*1024*1024 or b'%PDF-' not in raw[:1024]:raise ValueError('请上传25 MB以内的 PDF')
     pid=hashlib.sha256(raw).hexdigest();folder=paper_path(root,pid)
@@ -39,6 +245,7 @@ def ingest(raw,name,root=ROOT):
         with document as doc:
             if doc.needs_pass or len(doc)>200:raise ValueError('请使用未加密、200页以内的 PDF')
             page_count=len(doc)
+            paper_authors=extract_paper_authors(doc,name)
             for number,page in enumerate(doc,1):
                 # PDF text blocks are source excerpts, not guaranteed semantic paragraph boundaries.
                 for block in page.get_text('blocks',sort=True):
@@ -54,7 +261,7 @@ def ingest(raw,name,root=ROOT):
             if size+len(p['text'])>18000 and chunk:chunks.append(chunk);chunk=[];size=0
             chunk.append(p);size+=len(p['text'])
         if chunk:chunks.append(chunk)
-        paper={'id':pid,'name':Path(name).name[:240],'pages':page_count,'paragraphs':len(paragraphs),'batches':len(chunks),'done':0,'status':'待分析','chunks':chunks,'analyses':[]}
+        paper={'id':pid,'name':Path(name).name[:240],'authors':paper_authors,'pages':page_count,'paragraphs':len(paragraphs),'batches':len(chunks),'done':0,'status':'待分析','chunks':chunks,'analyses':[]}
         folder.mkdir(parents=True,exist_ok=True);(folder/'original.pdf').write_bytes(raw);write(folder/'paper.json',paper)
         return summary(paper)
 

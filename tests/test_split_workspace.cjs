@@ -17,6 +17,7 @@ function selected(){return sections[selectedSection];} function active(){return 
 var parkedSources=new Map();function hasSourceEdits(path){return (fileDirty()&&(!path||path===latexOpenedFile.path))||[...parkedSources].some(([p,v])=>v.base&&(!path||p===path));}
 function fileDirty(){return latexOpenedFile&&$('latex-source').value!==latexOpenedFile.text;}
 function renderLatexProject(){} function showLatexBuild(){} function renderSections(){} function setBusy(value){busy=value;renderLatexProject();}
+function localStatus(){}
 async function persist(){return true;}
 async function loadProject(id){project={id,latex:{main:'main.tex',sourceHash:'v1',hashes:{'main.tex':'abc'},files:[{path:'main.tex',editable:true,size:50}]}};latexInfo=null;renderLatexProject();}
 var pdfLinks=[{rect:[60,100,72,112],page:2,x:0.25,y:0.5},{rect:[75,100,100,112],url:'https://example.org/paper'}];
@@ -42,7 +43,8 @@ const tick=()=>new Promise(r=>setTimeout(r,30));
  assert.equal($('workspace-topbar').hidden,false);assert.equal($('workspace-tabs').hidden,false);
  const rail=$('workspace-rail'),more=$('rail-more'),sidebarToggle=$('rail-sidebar');
  assert.equal(rail.hidden,false);
- for(const id of ['workspace-home','library-open','manage-projects','settings'])assert.ok(rail.contains($(id)));
+ for(const id of ['workspace-home','manage-projects','settings'])assert.ok(rail.contains($(id)));
+ assert.ok($('conversation-mode').contains($('library-open')));
  assert.ok($('workspace-sidebar').contains($('project-picker')));
  assert.ok($('workspace-sidebar').contains($('save-indicator')));
  assert.ok(more.contains($('export'))&&more.contains($('language-switch')));
@@ -397,6 +399,33 @@ const tick=()=>new Promise(r=>setTimeout(r,30));
  await $('latex-file-save').onclick();await $('pdf-recompile').onclick();await tick();assert.equal(w.compileCount,1);assert.ok($('pdf-pages').querySelector('img').src.includes('build2'));
  w.eval("latexInfo.lastBuild={ok:false,error:'Failed build'};showLatexBuild();");
  assert.equal($('pdf-pane').dataset.buildState,'failed');assert.equal($('pdf-pages').children.length,3);
+ const originalFixAPI=w.localAPI;
+ w.localStatus=()=>{};
+ const repairCalls=[];
+ const patch={path:'main.tex',sha256:'abc',old_text:editor.value,new_text:'Repaired source'};
+ w.latexRequest=async(action,payload)=>{
+   repairCalls.push([action,payload]);
+   if(action==='diagnose-fix')return {source:'local',aiAvailable:false,patches:[patch],errors:[]};
+   return {state:{sourceHash:'fixed',hashes:{'main.tex':'fixed-sha'}},applied:['main.tex']};
+ };
+ w.reconcileLatexState=state=>Object.assign(w.project.latex,state);
+ w.localAPI=async url=>url.startsWith('/api/latex/file?')
+   ? {path:'main.tex',text:patch.new_text,sha256:'fixed-sha'}
+   : originalFixAPI(url);
+ $('pdf-fix-compile').click();await tick();
+ assert.equal($('compile-fix-dialog').open,true);
+ assert.equal($('compile-fix-ai').hidden,true);
+ editor.value='Unsaved during repair';
+ await $('compile-fix-apply').onclick();
+ assert.equal(repairCalls.length,1);
+ editor.value=patch.old_text;
+ await $('compile-fix-apply').onclick();await tick();
+ assert.equal(repairCalls[1][0],'apply-fix');
+ assert.equal(repairCalls[1][1].patches[0],patch);
+ assert.equal(editor.value,patch.new_text,$('compile-fix-status').textContent+' / '+$('latex-file-status').textContent+' / '+w.document.body.className);
+ assert.equal($('compile-fix-dialog').open,false);
+ assert.equal(w.compileCount,2);
+ w.localAPI=originalFixAPI;
  $('pdf-toggle').click();assert.equal($('pdf-pane').hidden,true);$('pdf-toggle').click();assert.equal($('pdf-pane').hidden,false);
  // Cmd+S saves dirty source first, recompiles once, and never submits chat.
  const cmdS=(extra={})=>{const e=new w.KeyboardEvent('keydown',{key:'s',metaKey:true,bubbles:true,cancelable:true,...extra});$('latex-source').dispatchEvent(e);return e;};
@@ -472,5 +501,65 @@ const tick=()=>new Promise(r=>setTimeout(r,30));
  // Unsaved files cannot be silently discarded on project switch.
  w.pendingInfo=null;$('tab-source').click();await tick();$('latex-source').value='Keep this';w.confirm=()=>false;
  await w.loadProject('three');assert.equal(w.project.id,'two');assert.equal($('latex-source').value,'Keep this');
+ // Plan A layout: Agent rules in left rail, New project beside project picker, reload/backup in More menu, and Paper files drawer.
+ assert.equal($('agent-files-open').parentElement,$('workspace-rail'),'Agent rules button lives in the left workspace rail');
+ assert.equal($('new').parentElement,$('workspace-project'),'New project button lives beside project picker');
+ assert.equal($('delete-project').parentElement,$('workspace-project'),'Delete project button lives beside project picker');
+ assert.equal($('reload-project').parentElement,$('rail-actions'),'Reload project lives in More menu');
+ assert.equal($('backup').parentElement,$('rail-actions'),'Export backup lives in More menu');
+ assert.equal(w.document.querySelector('#rail-actions .import-label')!==null,true,'Import backup lives in More menu');
+ assert.equal(w.document.querySelector('#workspace-tools > summary').textContent,'论文文件','Bottom drawer focuses on Paper files');
+ assert.equal(w.document.body.classList.contains('theme-claude'),true,'Claude theme is enabled by default');
+ $('theme-toggle').click();
+ assert.equal(w.document.body.classList.contains('theme-claude'),false,'Theme toggle switches to Classic theme');
+ $('theme-toggle').click();
+ assert.equal(w.document.body.classList.contains('theme-claude'),true,'Theme toggle switches back to Claude theme');
+ // Clicking outside an open modal dialog closes it, while inside clicks and canceled guards keep it open.
+ {
+  const modal=$('projects-dialog');
+  modal.open=true;modal.close=()=>{modal.open=false;};
+  modal.getBoundingClientRect=()=>({left:100,top:100,right:500,bottom:400,width:400,height:300});
+  modal.dispatchEvent(new w.MouseEvent('mousedown',{bubbles:true,button:0,clientX:200,clientY:200}));
+  modal.dispatchEvent(new w.MouseEvent('click',{bubbles:true,detail:1,clientX:20,clientY:20}));
+  assert.equal(modal.open,true,'Dragging from inside to outside must not close the dialog');
+  modal.dispatchEvent(new w.MouseEvent('mousedown',{bubbles:true,button:0,clientX:200,clientY:200}));
+  modal.dispatchEvent(new w.MouseEvent('click',{bubbles:true,detail:1,clientX:200,clientY:200}));
+  assert.equal(modal.open,true,'Clicking inside the dialog must not close it');
+  let blocked=true;
+  const guard=e=>{if(blocked)e.preventDefault();};
+  modal.addEventListener('cancel',guard);
+  modal.dispatchEvent(new w.MouseEvent('mousedown',{bubbles:true,button:0,clientX:20,clientY:20}));
+  modal.dispatchEvent(new w.MouseEvent('click',{bubbles:true,detail:1,clientX:20,clientY:20}));
+  assert.equal(modal.open,true,'Backdrop click must respect cancel guard');
+  blocked=false;modal.removeEventListener('cancel',guard);
+  modal.dispatchEvent(new w.MouseEvent('mousedown',{bubbles:true,button:0,clientX:20,clientY:20}));
+  modal.dispatchEvent(new w.MouseEvent('click',{bubbles:true,detail:1,clientX:20,clientY:20}));
+  assert.equal(modal.open,false,'Backdrop click closes an unguarded open dialog');
+ }
+ // File tree supports upload button, inline rename, and non-main delete controls.
+ {
+  const uploadBtn=$('project-upload-btn');
+  assert.ok(uploadBtn,'File tree upload button is present');
+  const tree=$('project-tree');
+  const fileRow=tree.querySelector('[data-file-path="main.tex"]');
+  assert.ok(fileRow,'main.tex row exists in project tree');
+  const mainItem=fileRow.closest('.file-item');
+  assert.ok(mainItem&&mainItem.querySelector('.file-rename-btn'),'main.tex has inline rename button');
+  assert.equal(mainItem.querySelector('.file-delete-btn'),null,'Active main.tex does not expose delete button');
+  mainItem.querySelector('.file-rename-btn').click();
+  const input=mainItem.querySelector('.file-rename-input');
+  assert.ok(input&&input.value==='main.tex','Clicking rename opens inline input with basename');
+  input.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  assert.equal(mainItem.querySelector('.file-rename-input'),null,'Escape closes inline rename input');
+ }
+ // Compile fix button is hidden when build succeeds and shown when build fails.
+ {
+  const fixBtn=$('pdf-fix-compile');
+  assert.ok(fixBtn,'Compile fix button exists in PDF toolbar');
+  w.eval("latexInfo={workspaceId:project.id,lastBuild:{ok:false,error:'fail',log:'! Undefined'},compiled:null};showLatexBuild();");
+  assert.equal(fixBtn.hidden,false,'Compile fix button becomes visible on failed build');
+  w.eval("latexInfo={workspaceId:project.id,lastBuild:{ok:true},compiled:null};showLatexBuild();");
+  assert.equal(fixBtn.hidden,true,'Compile fix button hides on successful build');
+ }
  dom.window.close();console.log('PASS: split preview, zoom, source tabs, save guard, refreshed builds, failed builds, and project response isolation');
 })().catch(e=>{dom.window.close();console.error(e);process.exitCode=1;});

@@ -4,6 +4,7 @@ import test_agent as fixtures
 import test_http as http_fixture
 import agent_files as af
 import server
+from unittest.mock import patch
 from writing_agent import WritingAgent
 
 class AgentFileTests(unittest.TestCase):
@@ -59,6 +60,22 @@ class AgentFileTests(unittest.TestCase):
         value=af.bundle('maintainer',self.folder,'extract_section',self.base)
         self.assertIn('extract_section/SKILL.md',value['instructions']);self.assertNotIn('apply_revision/SKILL.md',value['instructions']);self.assertEqual(len(value['memory']),3)
 
+    def test_optional_skill_bundle_respects_role_and_loads_once(self):
+        key = 'skills/academic_humanizer/SKILL.md'
+        self.assertNotIn(key, af.bundle('writer', base=self.base)['instructions'])
+        bundle = af.bundle('writer', base=self.base, extra_skills=['academic_humanizer'] * 2)
+        self.assertEqual(bundle['instructions'].count(key), 1)
+        instructions = bundle['instructions']
+        for layer in range(1, 6):
+            self.assertIn(f'## Layer {layer}:', instructions)
+        self.assertNotRegex(instructions, r'\b(?:NSF|NIH|CAREER|R01)\b|Layer 6:|funding proposals?')
+        self.assertIn('NeurIPS, ICLR, CVPR, ICML', instructions)
+        self.assertIn('IEEE TPAMI', instructions)
+        self.assertIn('## Custom Rules（个人自定义区）', instructions)
+        self.assertIn(key, [file['path'] for file in bundle['files']])
+        with self.assertRaises(ValueError):
+            af.bundle('researcher', base=self.base, extra_skills=['academic_humanizer'])
+
 class AgentFileHTTPTests(unittest.TestCase):
     setUp=http_fixture.HTTPTests.setUp
     post=http_fixture.HTTPTests.post
@@ -70,7 +87,7 @@ class AgentFileHTTPTests(unittest.TestCase):
     def test_access_bounds_context_and_memory_backup_restore(self):
         headers={'X-Draft-Instructions':'1'}
         self.assertEqual(self.get('/api/agent-files')[0],403)
-        code,data=self.get('/api/agent-files?workspaceId=paper',headers);self.assertEqual(code,200);self.assertEqual(len(data['items']),20)
+        code,data=self.get('/api/agent-files?workspaceId=paper',headers);self.assertEqual(code,200);self.assertEqual(len(data['items']),21)
         self.assertNotIn('DUMMY_SECRET',json.dumps(data))
         self.assertEqual(self.get('/api/agent-files/file?key=.local%2Fapi-config.json',headers)[0],400)
         code,context=self.get('/api/agent-files/context?workspaceId=paper&task=apply_revision',headers);self.assertEqual(code,200);self.assertIn('apply_revision/SKILL.md',context['instructions'])
@@ -87,5 +104,54 @@ class AgentFileHTTPTests(unittest.TestCase):
         self.assertEqual(self.post('/api/agent-files/save',payload,headers)[0],400)
         self.assertEqual(server.read_state(self.server.root/'paper')['revision'],1)
         self.assertEqual(self.post('/api/agent-files/save',payload)[0],403)
+
+    def test_humanizer_can_be_read_edited_and_backed_up(self):
+        self.server.instruction_base = Path(self.temp.name) / 'instructions'
+        key = 'skills/academic_humanizer/SKILL.md'
+        skill = self.server.instruction_base / key
+        skill.parent.mkdir(parents=True)
+        shutil.copyfile(af.BASE / key, skill)
+        headers = {'X-Draft-Instructions': '1', 'X-Draft-Language': 'en'}
+        code, before = self.get('/api/agent-files/file?key=' + key, headers)
+        self.assertEqual(code, 200)
+        self.assertEqual(before['title'], 'Academic Humanizer')
+        self.assertLess(6000, len(before['text']))
+        self.assertEqual(before['limit'], 24000)
+        updated = before['text'] + '\nProject-independent editing note.\n'
+        payload = {'key': key, 'text': updated, 'sha256': before['sha256']}
+        self.assertEqual(self.post('/api/agent-files/save', payload, headers)[0], 200)
+        self.assertEqual(self.get('/api/agent-files/file?key=' + key, headers)[1]['text'], updated)
+        backup, = self.server.instruction_base.glob('.local/agent-history/*/' + key)
+        self.assertEqual(backup.read_text(), before['text'])
+
+    def test_humanizer_request_is_scoped_and_auditable(self):
+        requests = []
+        def stream(url, headers, body, timeout, on_text, check, on_status):
+            instructions = '\n'.join(part['text'] for part in body['systemInstruction']['parts'])
+            requests.append(instructions)
+            return fixtures.final('Audit finding.\n\n~~~markdown\nReplacement draft.\n~~~')
+
+        for invalid in ({'skills': ['../skill']}, {'skills': 'academic_humanizer'},
+                        {'skills': [{}]}, {'skill': 'extract_section'},
+                        {'skill': 'academic_humanizer', 'skills': []}):
+            self.assertEqual(self.post('/api/agent/run', {
+                **http_fixture.HTTPTests.payload(self), **invalid
+            })[0], 400)
+        with patch('gemini_stream.generate', side_effect=stream):
+            for fields in ({}, {'skill': 'academic_humanizer'}, {'skills': ['academic_humanizer'], 'mode': 'discuss'}):
+                code, raw = self.post('/api/agent/run', {**http_fixture.HTTPTests.payload(self), **fields})
+                self.assertEqual(code, 200, raw)
+                result = json.loads(raw.splitlines()[-1])
+                self.assertEqual(result['type'], 'result', result)
+                self.assertEqual(result['context'].get('skills', []), ['academic_humanizer'] if fields else [])
+                if fields:
+                    self.assertTrue(any(file['path'].endswith('academic_humanizer/SKILL.md')
+                                        for file in result['context']['instructionFiles']))
+                if fields.get('mode') == 'discuss':
+                    self.assertEqual(result['answer'], 'Audit finding.')
+        self.assertNotIn('## Layer 5: Voice and venue matching', requests[0])
+        self.assertIn('## Layer 5: Voice and venue matching', requests[1])
+        self.assertIn('one fenced markdown block', requests[1])
+        self.assertIn('Perform Audit only', requests[2])
 
 if __name__=='__main__':unittest.main()

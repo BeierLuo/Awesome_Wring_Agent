@@ -44,14 +44,14 @@ class AgentTests(unittest.TestCase):
         doc.save(self.folder/'original.pdf');doc.close()
         self.original=(self.folder/'original.pdf').read_bytes()
 
-    def run_agent(self,responses,run='run-1',target=0,research=None):
+    def run_agent(self,responses,run='run-1',target=0,research=None, *, mode='revise'):
         requests=[]
         def generate(body,timeout):
             requests.append(copy.deepcopy(body));return responses[len(requests)-1]
         self.research_requests=[]
         def assistant(body,timeout):
             self.research_requests.append(copy.deepcopy(body));return research[len(self.research_requests)-1]
-        agent=WritingAgent(self.folder,self.state,self.sections[target] if target is not None else None,'polish',generate,run,assistant_generate=assistant if research is not None else None)
+        agent=WritingAgent(self.folder,self.state,self.sections[target] if target is not None else None,'polish',generate,run,assistant_generate=assistant if research is not None else None,mode=mode)
         result=agent.run()
         self.assertEqual((self.folder/'original.pdf').read_bytes(),self.original)
         return result,requests
@@ -80,6 +80,61 @@ class AgentTests(unittest.TestCase):
         self.assertIn('narrative_context',payload)
         self.assertEqual(result['selection'],target['selected_passage'])
 
+    def test_discussion_preserves_history_selection_pdf_and_references(self):
+        target=self.sections[0]
+        target.update(format='latex',source_file='body.tex',text='Before.\n\nSelected passage.\n\nAfter.')
+        target['selected_passage']={'start':9,'end':26,'text':'Selected passage.','version':'v1','path':'body.tex'}
+        target['chat']=[{'role':'user','text':'Previous revision request'},
+                        {'role':'model','text':'Previous revision answer'}]
+        reference={'papers':[{'name':'Selected reference'}],'examples':[]}
+        draft=copy.deepcopy(target)
+        answer='What the evidence says.\n\n~~~ LaTeX\r\nForbidden source\r\n~~~~\r\n\nConsider the assumptions.'
+        with patch('style_library.context',return_value=reference):
+            result,requests=self.run_agent(
+                [call('ask_paper_assistant',{'question':'Verify the figure','need_images':True}),final(answer)],
+                research=[research_call('read_pdf_pages',{'start_page':2,'mode':'image'}),evidence(images=[2])],
+                mode='discuss')
+        request=requests[0]
+        context=json.dumps(request['contents'],ensure_ascii=False)
+        self.assertIn('Previous revision request',context)
+        self.assertIn('Previous revision answer',context)
+        self.assertIn('Selected passage.',context)
+        self.assertIn('After.',context)
+        self.assertIn('Selected reference',context)
+        self.assertNotIn('replacement_scope',context)
+        self.assertIn('本轮为仅讨论模式',request['systemInstruction']['parts'][-1]['text'])
+        self.assertIn('read_reference_paper',[tool['name'] for tool in request['tools'][0]['functionDeclarations']])
+        self.assertEqual(result['context']['pdfPages'],[2])
+        self.assertEqual(result['context']['imagePages'],[2])
+        self.assertEqual(result['mode'],'discuss')
+        self.assertNotIn('Forbidden source',result['answer'])
+        self.assertIn('Consider the assumptions.',result['answer'])
+        self.assertEqual(target,draft)
+        result,requests=self.run_agent([final()],run='followup')
+        self.assertEqual(result['mode'],'revise')
+        self.assertIn('replacement_scope',json.dumps(requests[0]['contents']))
+
+    def test_discussion_withholds_stream_before_removing_revision_blocks(self):
+        chunks=['Reasoning.\n\n> ```lat','ex-edit\n> Forbidden\n> ```\n',
+                '\n```{.latex}\nForbidden source\n```\n\nConclusion.',
+                '\n```tex\nUnclosed source']
+        def generate(*args):
+            raise AssertionError('Expected the streaming path')
+        def stream(body,timeout,on_text,check,on_status):
+            for chunk in chunks:
+                on_text(chunk)
+            return final(''.join(chunks))
+        generate.stream=stream
+        events=[]
+        agent=WritingAgent(self.folder,self.state,self.sections[0],'Discuss',generate,
+                           'filtered-stream',emit=events.append,mode='discuss')
+        result=agent.run()
+        self.assertNotIn('Forbidden',result['answer'])
+        self.assertNotIn('Unclosed source',result['answer'])
+        self.assertIn('Conclusion.',result['answer'])
+        self.assertIn('writer_start',[event['type'] for event in events])
+        self.assertFalse(any(event['type']=='writer_delta' for event in events))
+
     def test_latex_writing_needs_neither_pdf_nor_gpt(self):
         self.sections[0].update(format='latex',filename='01-abstract.tex',source_file='sections/abstract.tex',text=r'\begin{abstract}Current $x=1$.\end{abstract}')
         self.state['latex']={'main':'main.tex'}
@@ -96,7 +151,7 @@ class AgentTests(unittest.TestCase):
 
     def test_reads_latest_other_section_only_when_called(self):
         result,requests=self.run_agent([call('ask_paper_assistant',{'question':'Verify the latest accuracy'}),final()],research=[research_call('read_section',{'section_id':'experiment'}),evidence()])
-        self.assertEqual([t['name'] for t in requests[0]['tools'][0]['functionDeclarations']],['ask_paper_assistant','find_style_examples','read_style_memory','recommend_writing_strategy','search_reference_papers','read_reference_paper'])
+        self.assertEqual([t['name'] for t in requests[0]['tools'][0]['functionDeclarations']],['ask_paper_assistant','find_style_examples','read_style_memory','recommend_writing_strategy','search_reference_papers','read_reference_paper','search_project_bib','read_cited_paper'])
         self.assertNotIn('LATEST_EXPERIMENT',json.dumps(requests[0]))
         self.assertNotIn('LATEST_EXPERIMENT',json.dumps(self.research_requests[0]))
         self.assertIn('LATEST_EXPERIMENT',json.dumps(requests[1]))

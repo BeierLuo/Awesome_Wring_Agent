@@ -186,5 +186,30 @@ Body
     def test_outside_symlink_rejected(self):
         (self.folder/'latex/leak.tex').symlink_to(self.root/'secret')
         with self.assertRaises(ValueError):l.files(self.folder)
+    def test_upload_rename_and_delete_project_files(self):
+        import base64
+        added=l.upload_files(self.folder,self.state,[
+            {'path':'figs/plot.pdf','data':base64.b64encode(b'%PDF-1.4\nplot').decode('ascii')},
+            {'path':'notes.tex','data':base64.b64encode(b'\\section{Notes}\nHello').decode('ascii')},
+        ])
+        self.assertEqual(added,['figs/plot.pdf','notes.tex'])
+        self.assertIn('figs/plot.pdf',self.state['latex']['hashes'])
+        self.assertTrue((self.folder/'latex/figs/plot.pdf').is_file())
+        renamed=l.rename_file(self.folder,self.state,'figs/plot.pdf','figs/fig1.pdf')
+        self.assertEqual(renamed,'figs/fig1.pdf')
+        self.assertNotIn('figs/plot.pdf',self.state['latex']['hashes'])
+        self.assertIn('figs/fig1.pdf',self.state['latex']['hashes'])
+        self.assertTrue((self.folder/'latex/figs/fig1.pdf').is_file())
+        with self.assertRaisesRegex(ValueError,'已存在'):
+            l.rename_file(self.folder,self.state,'notes.tex','main.tex')
+        renamed_main=l.rename_file(self.folder,self.state,'main.tex','paper.tex')
+        self.assertEqual(renamed_main,'paper.tex')
+        self.assertEqual(self.state['latex']['main'],'paper.tex')
+        with self.assertRaisesRegex(ValueError,'主文档'):
+            l.delete_file(self.folder,self.state,'paper.tex')
+        deleted=l.delete_file(self.folder,self.state,'figs/fig1.pdf')
+        self.assertEqual(deleted,'figs/fig1.pdf')
+        self.assertNotIn('figs/fig1.pdf',self.state['latex']['hashes'])
+        self.assertFalse((self.folder/'latex/figs/fig1.pdf').exists())
 
 if __name__=='__main__':unittest.main()

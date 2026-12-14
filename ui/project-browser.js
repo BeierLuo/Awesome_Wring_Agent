@@ -1,17 +1,67 @@
 'use strict';
 
-function bindProjectBrowser(openFile){
+function bindProjectBrowser(openFile,ops={}){
   const nav=$('project-nav'),tree=$('project-tree'),outline=$('sections-panel');
-  let view='files',workspace=null,manifest=null,skipped=null,buttons=new Map(),asset=null,assetVersion=0;
+  let view='files',workspace=null,manifest=null,skipped=null,buttons=new Map(),asset=null,assetVersion=0,renamingPath=null;
   const key=file=>(file.archived?'zip:':'file:')+file.path;
   const editable=file=>file.editable&&file.size<=2*1024*1024;
+  const fileBusy=()=>busy||(typeof loadingFile!=='undefined'&&loadingFile);
+  const toolbar=document.createElement('div');
+  toolbar.className='tree-toolbar';
+  const uploadBtn=document.createElement('button');
+  uploadBtn.type='button';uploadBtn.id='project-upload-btn';uploadBtn.textContent='+ 添加文件';
+  const uploadHint=document.createElement('span');
+  uploadHint.className='tree-drop-hint';uploadHint.textContent='可拖入文件或文件夹项';
+  const uploadInput=document.createElement('input');
+  uploadInput.type='file';uploadInput.id='project-upload-input';uploadInput.multiple=true;uploadInput.hidden=true;
+  toolbar.append(uploadBtn,uploadHint,uploadInput);
+  if(tree&&nav)nav.insertBefore(toolbar,tree);
+  uploadBtn.onclick=()=>{if(!fileBusy()&&project?.latex)uploadInput.click();};
+  uploadInput.onchange=async()=>{
+    const files=[...uploadInput.files];uploadInput.value='';
+    if(files.length&&ops.onUpload)await ops.onUpload(files,'');
+  };
   function show(viewName){
     view=viewName;
-    tree.hidden=view!=='files';outline.hidden=!!project?.latex&&view!=='outline';
+    tree.hidden=view!=='files';toolbar.hidden=view!=='files';outline.hidden=!!project?.latex&&view!=='outline';
     $('nav-files').setAttribute('aria-pressed',String(view==='files'));
     $('nav-outline').setAttribute('aria-pressed',String(view==='outline'));
   }
   $('nav-files').onclick=()=>show('files');$('nav-outline').onclick=()=>show('outline');
+
+  function startRename(file,item,row,actions){
+    if(renamingPath||fileBusy()||file.archived||!ops.onRename)return;
+    renamingPath=file.path;
+    const parts=file.path.split('/'),base=parts.pop(),dir=parts.join('/');
+    const form=document.createElement('span');form.className='file-rename-form';
+    const input=document.createElement('input');input.type='text';input.className='file-rename-input';input.value=base;
+    const ok=document.createElement('button');ok.type='button';ok.className='file-action-btn file-rename-ok';ok.textContent='✓';ok.title='确认重命名';
+    const cancelBtn=document.createElement('button');cancelBtn.type='button';cancelBtn.className='file-action-btn file-rename-cancel';cancelBtn.textContent='✕';cancelBtn.title='取消';
+    let done=false;
+    const cleanup=()=>{if(done)return;done=true;renamingPath=null;form.remove();row.hidden=false;if(actions)actions.hidden=false;};
+    const commit=async()=>{
+      if(done)return;
+      const raw=input.value.trim();
+      if(!raw||raw===base){cleanup();return;}
+      const newPath=raw.includes('/')?raw:(dir?dir+'/'+raw:raw);
+      cleanup();
+      await ops.onRename(file.path,newPath);
+    };
+    ok.onmousedown=e=>e.preventDefault();
+    cancelBtn.onmousedown=e=>e.preventDefault();
+    ok.onclick=e=>{e.stopPropagation();commit();};
+    cancelBtn.onclick=e=>{e.stopPropagation();cleanup();};
+    input.onkeydown=e=>{
+      if(e.key==='Enter'){e.preventDefault();e.stopPropagation();commit();}
+      else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();cleanup();}
+    };
+    input.onblur=()=>{setTimeout(()=>{if(!done)cleanup();},0);};
+    row.hidden=true;if(actions)actions.hidden=true;
+    form.append(input,ok,cancelBtn);item.append(form);
+    input.focus();
+    const dot=base.lastIndexOf('.');
+    input.setSelectionRange(0,dot>0?dot:base.length);
+  }
 
   function branches(parent,files){
     const root={dirs:new Map(),files:[]};
@@ -29,13 +79,73 @@ function bindProjectBrowser(openFile){
         label.textContent=name;group.append(label);el.append(group);append(group,dir.dirs.get(name));
       }
       for(const file of dir.files.sort((a,b)=>a.path.localeCompare(b.path))){
+        const item=document.createElement('div');item.className='file-item';
         const row=document.createElement('button');
         row.type='button';row.className='file-row';row.textContent=file.path.split('/').pop();
         row.title=file.path;row.dataset.filePath=file.path;
-        row.onclick=()=>openFile(file);buttons.set(key(file),row);el.append(row);
+        row.onclick=()=>openFile(file);buttons.set(key(file),row);item.append(row);
+        if(!file.archived&&(ops.onRename||ops.onDelete)){
+          const actions=document.createElement('span');actions.className='file-actions';
+          if(ops.onRename){
+            const renameBtn=document.createElement('button');
+            renameBtn.type='button';renameBtn.className='file-action-btn file-rename-btn';
+            renameBtn.textContent='✎';renameBtn.title='重命名';renameBtn.setAttribute('aria-label','重命名');
+            renameBtn.onclick=e=>{e.stopPropagation();startRename(file,item,row,actions);};
+            actions.append(renameBtn);
+          }
+          if(ops.onDelete&&file.path!==project?.latex?.main){
+            const delBtn=document.createElement('button');
+            delBtn.type='button';delBtn.className='file-action-btn file-delete-btn';
+            delBtn.textContent='×';delBtn.title='删除文件';delBtn.setAttribute('aria-label','删除文件');
+            delBtn.onclick=e=>{e.stopPropagation();ops.onDelete(file.path);};
+            actions.append(delBtn);
+          }
+          item.append(actions);
+        }
+        el.append(item);
       }
     }
     append(parent,root);
+  }
+  function clearDropTargets(){
+    tree.classList.remove('drop-target');
+    for(const el of tree.querySelectorAll('details.drop-target'))el.classList.remove('drop-target');
+  }
+  function dropFolder(target){
+    const details=target?.closest?.('details[data-dir]');
+    if(!details||!tree.contains(details))return {el:tree,dir:''};
+    const dir=(details.dataset.dir||'').replace(/^\/+/,'');
+    if(!dir||details.firstChild?.textContent==='原始导入包')return {el:tree,dir:''};
+    return {el:details,dir};
+  }
+  if(tree&&ops.onUpload){
+    const hasFiles=e=>Array.from(e.dataTransfer?.types||[]).includes('Files');
+    tree.addEventListener('dragover',e=>{
+      if(!project?.latex||fileBusy()||!hasFiles(e))return;
+      e.preventDefault();e.dataTransfer.dropEffect='copy';
+      clearDropTargets();
+      const target=dropFolder(e.target);
+      target.el.classList.add('drop-target');
+    });
+    tree.addEventListener('dragleave',e=>{
+      if(!e.relatedTarget||!tree.contains(e.relatedTarget))clearDropTargets();
+    });
+    tree.addEventListener('drop',async e=>{
+      clearDropTargets();
+      if(!project?.latex||fileBusy()||!hasFiles(e))return;
+      e.preventDefault();
+      const files=[...(e.dataTransfer?.files||[])];
+      if(!files.length)return;
+      const target=dropFolder(e.target);
+      await ops.onUpload(files,target.dir);
+    });
+  }
+  function expandDir(dir){
+    if(!dir)return;
+    const norm='/'+dir.replace(/^\/+/,'');
+    for(const el of tree.querySelectorAll('details[data-dir]')){
+      if(norm===el.dataset.dir||norm.startsWith(el.dataset.dir+'/'))el.open=true;
+    }
   }
   function mark(path,dirty){
     buttons.get(key({path}))?.classList.toggle('unsaved',!!dirty);
@@ -112,7 +222,7 @@ function bindProjectBrowser(openFile){
       image.onerror=()=>{if(version===assetVersion)detail.textContent='无法预览此文件';};
     }
   }
-  return {render,select,mark,show,closeAsset,preview,editable,get asset(){return asset;}};
+  return {render,select,mark,show,closeAsset,preview,editable,expandDir,get asset(){return asset;}};
 }
 
 function bindFolderImport(){

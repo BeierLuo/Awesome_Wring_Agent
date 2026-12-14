@@ -5,10 +5,10 @@ import json
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULES = ('file_lock', 'server', 'claude_writer', 'localization', 'agent_files',
-           'gemini_stream', 'latex_project', 'openai_writer', 'overleaf_sync',
+MODULES = ('file_lock', 'server', 'claude_writer', 'localization', 'agent_files', 'antigravity_writer',
+           'gemini_stream', 'latex_project', 'latex_fixer', 'openai_writer', 'overleaf_sync',
            'paper_assistant', 'paper_tools', 'paragraph_selection', 'pdf_text',
-           'projects', 'preferences', 'style_library', 'style_memory',
+           'projects', 'preferences', 'style_library', 'style_memory', 'consistency_check', 'bib_assistant',
            'synctex_mapping', 'writing_agent')
 
 

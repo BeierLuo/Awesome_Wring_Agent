@@ -9,9 +9,11 @@
 !/requirements.txt
 !/Launch Caret.command
 !/agent_files.py
+!/antigravity_writer.py
 !/gemini_stream.py
 !/openai_writer.py
 !/latex_project.py
+!/latex_fixer.py
 !/synctex_mapping.py
 !/pdf_text.py
 !/remote_bridge.py

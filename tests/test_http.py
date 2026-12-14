@@ -96,6 +96,34 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(code,200,data)
         self.assertEqual(json.loads(data)['state']['sections'][0]['versions'],versions)
 
+    def test_compile_fix_http_checks_assistant_route_and_patch_base(self):
+        import latex_project as latex
+        from test_latex_fixer import make_zip
+        source = '\\documentclass{article}\n\\begin{document}\nAlpha Beta\n\\end{document}\n'
+        self.server.root = self.server.root.resolve()
+        folder, state = latex.import_project(self.server.root, make_zip({'main.tex':source}), 'test.zip')
+        s.write_state(folder,state,None)
+        headers = {'X-Draft-LaTeX':'1', 'Content-Type':'application/json'}
+        payload = {'workspaceId':state['id'], 'revision':state['revision']}
+        status = {'ok':False, 'sourceHash':state['latex']['sourceHash'],
+                  'log': 'main.tex:3: Unknown compile failure.'}
+        latex.write(folder/'.latex/last-build.json', json.dumps(status))
+        s.write_config(self.server, {'openai_route':'sub2api', 'openai_key':'DUMMY_OPENAI'})
+        with patch.object(s, 'assistant_response', side_effect=AssertionError('Inactive route must not be called')):
+            code, raw = self.post('/api/latex/diagnose-fix', {**payload, 'forceAi':True}, headers)
+            self.assertEqual(code, 200, raw)
+            self.assertFalse(json.loads(raw)['aiAvailable'])
+        self.assertEqual(self.post('/api/latex/diagnose-fix', {**payload,'forceAi':'false'}, headers)[0],400)
+        status['sourceHash'] = 'stale'
+        latex.write(folder/'.latex/last-build.json', json.dumps(status))
+        self.assertEqual(self.post('/api/latex/diagnose-fix', payload, headers)[0],409)
+        patches = [dict(path='main.tex', sha256=latex.digest(source.encode()), old_text=old, new_text=new)
+                   for old, new in [('Alpha','Beta Beta'), ('Beta','Gamma')]]
+        code, raw = self.post('/api/latex/apply-fix', {**payload,'patches':patches}, headers)
+        self.assertEqual(code, 200, raw)
+        self.assertEqual(json.loads(raw)['applied'], ['main.tex'])
+        self.assertIn('Beta Beta Gamma', (folder/'latex/main.tex').read_text())
+
     def test_stream_failure_reports_code_and_saves_safe_diagnostic(self):
         import gemini_stream
         payload=self.payload()
@@ -266,5 +294,35 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(code,200);self.assertIn('/v1beta1/projects/test-project/locations/global/',cloud.call_args.args[0]);self.assertEqual(cloud.call_args.args[1]['x-goog-api-key'],'DUMMY_GCP')
         self.assertEqual(s.read_config(self.server)['gemini_key'],'DUMMY_SECRET')
         self.assertNotIn('gcp_key',s.read_config(self.server))
+
+    def test_discussion_api_without_extracting_an_uninitialized_pdf_section(self):
+        folder=self.server.root/'paper'
+        source=folder/'sections'/'01-abstract.md'
+        source.unlink()
+        section=self.state['sections'][0]
+        section.update(initialized=False,text='',versions=[])
+        s.write_state(folder,self.state,None)
+        payload=self.payload()
+        self.assertEqual(self.post('/api/agent/run',payload)[0],400)
+        self.assertEqual(self.post('/api/agent/run',{**payload,'mode':'invalid'})[0],400)
+        before=(folder/'workspace.json').read_bytes()
+        def fake_stream(url,headers,body,timeout,on_text,check,on_status=None):
+            self.assertIn('本轮为仅讨论模式',body['systemInstruction']['parts'][-1]['text'])
+            text='Discuss the premise.'
+            on_text(text)
+            return {'candidates':[{'content':{'role':'model','parts':[{'text':text}]},'finishReason':'STOP'}]}
+        with patch('gemini_stream.generate',side_effect=fake_stream), patch(
+            'preferences.enqueue',side_effect=AssertionError('Discussion does not learn writing preferences')
+        ) as learn:
+            code,body=self.post('/api/agent/run',{**payload,'mode':'discuss'})
+            self.assertEqual(code,200,body)
+            events=[json.loads(line) for line in body.splitlines()]
+            self.assertEqual(events[-1]['type'],'result')
+            self.assertEqual(events[-1]['mode'],'discuss')
+            self.assertEqual(events[-1]['answer'],'Discuss the premise.')
+            self.assertFalse(any(event['type']=='writer_delta' for event in events))
+            learn.assert_not_called()
+        self.assertEqual((folder/'workspace.json').read_bytes(),before)
+        self.assertFalse(source.exists())
 
 if __name__=='__main__':unittest.main()

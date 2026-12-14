@@ -139,7 +139,7 @@ class Store:
 
     def mutate(self, payload, context, library_root=None):
         with self.locked():
-            self.check(payload.get('expected')); state=self.current();action=payload.get('action');reason=text(payload.get('reason','手动更新'),500)
+            self.check(payload.get('expected')); state=self.current();action=payload.get('action');raw_reason=text(payload.get('reason',''),500);reason=raw_reason or '手动更新'
             item=next((i for i in state['items'] if i['id']==payload.get('id')),None)
             before=copy.deepcopy(item)
             if action=='save':
@@ -174,7 +174,7 @@ class Store:
                     if old: state['items'].append(old)
                 else: state=previous
             elif action=='mark':
-                if not reason: raise ValueError('请填写满意版本名称')
+                if not raw_reason: raise ValueError('请填写满意版本名称')
             else: raise ValueError('不支持的偏好操作')
             return self.commit(state,{'action':action,'actor':'user','reason':reason,'itemId':payload.get('id') or (item or {}).get('id'),'sourceVersion':payload.get('revision'),'before':before,'after':item})
 

@@ -1,0 +1,38 @@
+#bib-dialog{width:min(860px,95vw);max-height:88vh;border:1px solid var(--border,#d8dde6);border-radius:14px;padding:18px 20px;background:var(--surface,#fff);color:var(--ink,#1a2230);box-shadow:0 20px 60px rgba(15,23,42,.18);overflow:auto;}
+#bib-dialog::backdrop{background:rgba(15,23,42,.35);backdrop-filter:blur(2px);}
+.bib-intro{margin:8px 0 12px;font-size:13px;color:var(--muted,#5b6678);line-height:1.5;}
+.bib-status{margin:0 0 10px;font-size:12.5px;color:var(--muted,#5b6678);min-height:18px;}
+.bib-section{margin-bottom:14px;padding:12px 14px;border:1px solid var(--border,#e2e7f0);border-radius:10px;background:var(--bg,#f8fafc);}
+.bib-section h3{margin:0 0 8px;font-size:13.5px;font-weight:600;}
+.bib-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;}
+.bib-row input[type="text"],.bib-row select{flex:1;min-width:180px;padding:6px 10px;border-radius:8px;border:1px solid var(--border,#d8dde6);background:var(--surface,#fff);color:inherit;font-size:13px;}
+.bib-row button,.bib-actions button{padding:6px 11px;border-radius:8px;border:1px solid var(--border,#d8dde6);background:var(--surface,#fff);color:inherit;font-size:12.5px;cursor:pointer;}
+.bib-row button.primary,.bib-actions button.primary{background:var(--accent,#1f4e8c);color:#fff;border-color:transparent;}
+.bib-row button:disabled,.bib-actions button:disabled{opacity:.55;cursor:not-allowed;}
+#bib-bibtex{width:100%;min-height:130px;padding:8px 10px;border-radius:8px;border:1px solid var(--border,#d8dde6);background:var(--surface,#fff);color:inherit;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.45;box-sizing:border-box;margin:6px 0;}
+.bib-meta-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12px;margin-bottom:6px;}
+.bib-badge{padding:2px 8px;border-radius:999px;background:#e8f1fb;color:#1d4ed8;font-weight:600;}
+.bib-dup{padding:2px 8px;border-radius:999px;background:#fef4e5;color:#9a5b13;font-weight:600;}
+.bib-list{display:flex;flex-direction:column;gap:6px;max-height:220px;overflow:auto;}
+.bib-item{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 10px;border-radius:8px;border:1px solid var(--border,#e2e7f0);background:var(--surface,#fff);font-size:12.5px;}
+.bib-item-info{min-width:0;flex:1;}
+.bib-item-key{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600;color:var(--accent,#1f4e8c);}
+.bib-item-title{color:var(--ink,#1f2937);margin-top:2px;word-break:break-word;}
+.bib-item-sub{color:var(--muted,#64748b);font-size:11.5px;margin-top:2px;}
+.bib-item-btns{display:flex;gap:6px;flex-shrink:0;}
+.bib-item-btns button{padding:4px 8px;border-radius:6px;border:1px solid var(--border,#d8dde6);background:var(--bg,#f8fafc);color:inherit;font-size:12px;cursor:pointer;}
+.bib-candidate-pick{padding:5px 10px;border-radius:7px;border:0;background:var(--accent,#1f4e8c);color:#fff;font-size:12px;cursor:pointer;flex-shrink:0;}
+#bib-dialog input[type="checkbox"]{width:16px;height:16px;margin:0;flex:0 0 auto;accent-color:var(--accent,#1f4e8c);cursor:pointer;}
+.bib-check-label{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--ink,#1f2937);white-space:nowrap;cursor:pointer;margin:0;}
+.bib-cited-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 12px;border-radius:8px;border:1px solid var(--border,#e2e7f0);background:var(--surface,#fff);font-size:12.5px;}
+.bib-cited-item label{display:flex;align-items:flex-start;gap:10px;cursor:pointer;flex:1;min-width:0;margin:0;}
+.bib-cited-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px;}
+.bib-cited-item button{padding:4px 10px;border-radius:6px;border:1px solid var(--border,#d8dde6);background:var(--bg,#f8fafc);color:inherit;font-size:12px;cursor:pointer;flex-shrink:0;}
+.bib-hallucination-warn{margin:8px 0 6px;padding:8px 10px;border-radius:8px;border:1px solid #f3c5c0;background:#fff5f4;color:#b42318;font-size:12.5px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;}
+.bib-hallucination-warn button{padding:4px 9px;border-radius:6px;border:1px solid #e2a59e;background:#fff;color:#b42318;font-size:12px;cursor:pointer;}
+#bib-compare-bar{display:inline-flex;align-items:center;gap:6px;margin-left:0;}
+#bib-compare-bar[hidden]{display:none;}
+#bib-compare-bar button{padding:4px 10px;border-radius:999px;border:1px solid var(--border,#d8dde6);background:var(--surface,#fff);color:var(--ink,#1f2937);font-size:12px;cursor:pointer;white-space:nowrap;}
+#bib-compare-bar button:hover{background:var(--bg,#f1f5f9);}
+#bib-run-compare{border-color:#c6daf5;color:var(--accent,#1f4e8c);background:#f4f8ff;}
+#bib-compare-bar button:disabled{opacity:.5;cursor:not-allowed;}

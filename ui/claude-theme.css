@@ -1,0 +1,430 @@
+/* Claude-inspired warm parchment & terracotta theme for Caret.
+   Scoped under body.theme-claude so switching back to Classic restores defaults cleanly. */
+
+body.theme-claude {
+  --cl-bg: #faf9f5;
+  --cl-sidebar: #f3f1ea;
+  --cl-rail: #ece9e0;
+  --cl-surface: #ffffff;
+  --cl-surface-soft: #f4f1ea;
+  --cl-border: #e5e1d6;
+  --cl-border-strong: #d5cfc1;
+  --cl-ink: #2b2a27;
+  --cl-muted: #6e6a61;
+  --cl-subtle: #928d82;
+  --cl-accent: #c96442;
+  --cl-accent-hover: #b65434;
+  --cl-accent-soft: #f7eae4;
+  --cl-accent-border: #e8c7b8;
+  --caret-ink: #2b2a27;
+  --caret-muted: #6e6a61;
+  --caret-line: #e5e1d6;
+  --caret-navy: #c96442;
+  --line: #e5e1d6;
+  background: var(--cl-bg);
+  color: var(--cl-ink);
+}
+
+/* Workspace shell: rail, sidebar, main canvas, topbars, PDF pane */
+body.theme-claude #workspace-rail {
+  background: var(--cl-rail);
+  border-right-color: var(--cl-border);
+}
+body.theme-claude #workspace-rail :where(#workspace-home, button, summary) {
+  color: #6b665d;
+}
+body.theme-claude #workspace-rail :is(button, summary, a):hover {
+  background: #e3dfd4;
+  color: var(--cl-ink);
+}
+body.theme-claude #workspace-rail [aria-expanded="true"],
+body.theme-claude #workspace-rail details[open] > summary {
+  background: var(--cl-accent-soft);
+  color: var(--cl-accent);
+}
+body.theme-claude #rail-actions {
+  background: var(--cl-surface);
+  border-color: var(--cl-border);
+  box-shadow: 0 8px 24px rgba(43, 42, 39, 0.09);
+}
+body.theme-claude #workspace-rail #rail-actions :is(button, .import-label):hover {
+  background: var(--cl-surface-soft);
+  color: var(--cl-ink);
+}
+
+body.theme-claude > aside,
+body.theme-claude #workspace-sidebar {
+  background: var(--cl-sidebar);
+  border-right-color: var(--cl-border);
+}
+body.theme-claude #workspace-topbar,
+body.theme-claude #workspace-tabs,
+body.theme-claude main > header {
+  background: var(--cl-bg);
+  border-bottom-color: var(--cl-border);
+}
+body.theme-claude #workspace-sidebar #workspace-topbar {
+  background: var(--cl-sidebar);
+}
+body.theme-claude #workspace-project {
+  border-left-color: var(--cl-border);
+}
+body.theme-claude #workspace-project #new:hover {
+  background: #e5e1d6;
+  color: var(--cl-ink);
+}
+body.theme-claude main,
+body.theme-claude #messages,
+body.theme-claude .compose-area {
+  background: var(--cl-bg);
+}
+body.theme-claude #pdf-pane,
+body.theme-claude #pdf-toolbar {
+  background: #f5f3ec;
+  border-color: var(--cl-border);
+}
+body.theme-claude #pdf-divider {
+  background: var(--cl-border);
+}
+
+/* Sidebar navigation, outline & files */
+body.theme-claude #project-nav {
+  border-bottom-color: var(--cl-border);
+}
+body.theme-claude #project-nav button[aria-selected="true"] {
+  color: var(--cl-accent);
+  border-bottom-color: var(--cl-accent);
+}
+body.theme-claude .section-item:hover,
+body.theme-claude .tree-row:hover {
+  background: #eae6dc;
+}
+body.theme-claude .section-item.active,
+body.theme-claude .tree-row.active {
+  background: var(--cl-accent-soft);
+  color: var(--cl-accent);
+  font-weight: 600;
+}
+body.theme-claude #workspace-tools {
+  border-top-color: var(--cl-border);
+}
+
+/* Workspace tabs & draft bar */
+body.theme-claude #workspace-tabs button[role="tab"][aria-selected="true"] {
+  color: var(--cl-ink);
+  border-bottom-color: var(--cl-accent);
+}
+body.theme-claude #tab-section-title {
+  color: var(--cl-ink);
+}
+body.theme-claude #draft-panel,
+body.theme-claude #conversation-toolbar {
+  background: transparent;
+  border-color: var(--cl-border);
+}
+body.theme-claude #pending-bar {
+  background: var(--cl-accent-soft);
+  border-color: var(--cl-accent-border);
+  color: var(--cl-ink);
+}
+
+/* Chat messages: right-aligned Claude user bubble + parchment reading prose */
+body.theme-claude .message.user,
+body.theme-claude.split-workspace .message.user {
+  margin: 10px 0 16px auto;
+  width: fit-content;
+  max-width: min(76%, 640px);
+  padding: 11px 16px;
+  background: #eeeae0;
+  border: 1px solid #e2ddd0;
+  border-radius: 18px 18px 4px 18px;
+  box-shadow: 0 1px 2px rgba(43, 42, 39, 0.04);
+  color: var(--cl-ink);
+}
+body.theme-claude .message.user .who,
+body.theme-claude .message.user .markdown-toolbar {
+  display: none;
+}
+body.theme-claude .message.user .body {
+  margin: 0;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+body.theme-claude .message.user .markdown-view p:first-child {
+  margin-top: 0;
+}
+body.theme-claude .message.user .markdown-view p:last-child {
+  margin-bottom: 0;
+}
+body.theme-claude .message.model {
+  background: transparent;
+  color: var(--cl-ink);
+}
+body.theme-claude .message.model .body {
+  font-family: Georgia, "Times New Roman", "PingFang SC", "Hiragino Sans GB", serif;
+  color: var(--cl-ink);
+}
+body.theme-claude .message .who {
+  color: var(--cl-muted);
+}
+body.theme-claude .reading-trace {
+  background: var(--cl-surface-soft);
+  border-color: var(--cl-border);
+  color: var(--cl-muted);
+}
+body.theme-claude .message blockquote {
+  background: var(--cl-surface);
+  border-left-color: var(--cl-accent-border);
+  color: var(--cl-ink);
+}
+
+/* Composer card & terracotta send button */
+body.theme-claude #form {
+  background: var(--cl-surface);
+  border: 1px solid var(--cl-border-strong);
+  border-radius: 22px;
+  box-shadow: 0 4px 20px rgba(43, 42, 39, 0.06);
+}
+body.theme-claude #form:focus-within {
+  border-color: var(--cl-accent);
+  box-shadow: 0 0 0 3px rgba(201, 100, 66, 0.14), 0 4px 20px rgba(43, 42, 39, 0.06);
+}
+body.theme-claude #prompt {
+  color: var(--cl-ink);
+}
+body.theme-claude #prompt::placeholder {
+  color: var(--cl-subtle);
+}
+body.theme-claude #conversation-mode {
+  background: var(--cl-surface-soft);
+  border-color: var(--cl-border);
+}
+body.theme-claude #conversation-mode button[aria-pressed="true"] {
+  background: var(--cl-surface);
+  color: var(--cl-ink);
+  box-shadow: 0 1px 3px rgba(43, 42, 39, 0.08);
+}
+body.theme-claude #send {
+  background: var(--cl-accent);
+  border-color: var(--cl-accent);
+  color: #ffffff;
+}
+body.theme-claude #send:hover:not(:disabled) {
+  background: var(--cl-accent-hover);
+  border-color: var(--cl-accent-hover);
+}
+body.theme-claude .composer-choice:has(select:not(:disabled)):hover {
+  background: var(--cl-surface-soft);
+}
+body.theme-claude #quick-tools-menu,
+body.theme-claude #tighten-panel {
+  background: var(--cl-surface);
+  border-color: var(--cl-border);
+  box-shadow: 0 10px 28px rgba(43, 42, 39, 0.1);
+}
+body.theme-claude #quick-tools-menu button:hover {
+  background: var(--cl-surface-soft);
+}
+body.theme-claude #humanizer-skill {
+  background: var(--cl-accent-soft);
+  border-color: var(--cl-accent-border);
+  color: var(--cl-accent);
+}
+
+/* Buttons, primary actions & form controls */
+body.theme-claude button {
+  border-color: var(--cl-border-strong);
+  color: var(--cl-ink);
+}
+body.theme-claude button:hover:not(:disabled) {
+  background: var(--cl-surface-soft);
+}
+body.theme-claude button.primary,
+body.theme-claude .pref-primary,
+body.theme-claude .lp-apply-selected,
+body.theme-claude .lp-chunk-accept-btn,
+body.theme-claude .lp-chunk-done-btn {
+  background: var(--cl-accent) !important;
+  border-color: var(--cl-accent) !important;
+  color: #ffffff !important;
+}
+body.theme-claude button.primary:hover:not(:disabled),
+body.theme-claude .pref-primary:hover:not(:disabled),
+body.theme-claude .lp-apply-selected:hover:not(:disabled),
+body.theme-claude .lp-chunk-accept-btn:hover:not(:disabled),
+body.theme-claude .lp-chunk-done-btn:hover:not(:disabled) {
+  background: var(--cl-accent-hover) !important;
+  border-color: var(--cl-accent-hover) !important;
+}
+body.theme-claude select,
+body.theme-claude input[type="text"],
+body.theme-claude input[type="search"],
+body.theme-claude input[type="number"],
+body.theme-claude input[type="password"] {
+  border-color: var(--cl-border-strong);
+  background: var(--cl-surface);
+  color: var(--cl-ink);
+}
+body.theme-claude #workspace-project #project-picker {
+  background: transparent;
+  border-color: transparent;
+}
+
+/* Diff cards & reading pills */
+body.theme-claude .lp-edit-card {
+  background: var(--cl-surface-soft);
+  border-color: var(--cl-border);
+}
+body.theme-claude .lp-edit-head {
+  color: var(--cl-ink);
+}
+body.theme-claude .lp-edit-chunk {
+  background: var(--cl-surface);
+  border-color: var(--cl-border);
+}
+body.theme-claude .lp-edit-chunk-inline {
+  border-color: var(--cl-border-strong);
+  box-shadow: 0 2px 8px rgba(43, 42, 39, 0.04);
+}
+body.theme-claude .lp-chunk-bar {
+  border-bottom-color: var(--cl-border);
+}
+body.theme-claude .lp-chunk-check input[type="checkbox"] {
+  accent-color: var(--cl-accent);
+}
+body.theme-claude .lp-cite {
+  background: var(--cl-accent-soft);
+  color: var(--cl-accent-hover);
+}
+body.theme-claude .lp-chunk-editor:focus {
+  outline: 2px solid rgba(201, 100, 66, 0.25);
+  border-color: var(--cl-accent);
+}
+body.theme-claude .lp-proposal-tabs {
+  background: var(--cl-surface-soft);
+}
+body.theme-claude .lp-proposal-tabs button[aria-pressed="true"] {
+  background: var(--cl-surface);
+  color: var(--cl-accent);
+}
+
+/* Modals: Preferences, Strategy, Consistency, Citation Assistant, Projects, Settings */
+body.theme-claude dialog {
+  background: var(--cl-bg);
+  border-color: var(--cl-border-strong);
+  color: var(--cl-ink);
+  box-shadow: 0 18px 48px rgba(43, 42, 39, 0.16);
+}
+body.theme-claude dialog::backdrop {
+  background: rgba(43, 42, 39, 0.28);
+  backdrop-filter: blur(2px);
+}
+body.theme-claude #preferences-page,
+body.theme-claude #preference-editor,
+body.theme-claude #strategy-dialog,
+body.theme-claude #strategy-dialog .dialog-top {
+  background: var(--cl-bg);
+  border-color: var(--cl-border-strong);
+}
+body.theme-claude #strategy-dialog .dialog-top {
+  border-bottom-color: var(--cl-border);
+}
+body.theme-claude #strategy-dialog .strategy-section-bar,
+body.theme-claude #strategy-dialog .strategy-card,
+body.theme-claude #strategy-papers,
+body.theme-claude .strategy-progress {
+  background: var(--cl-surface);
+  border-color: var(--cl-border);
+}
+body.theme-claude .strategy-progress-track {
+  background: #ece8de;
+}
+body.theme-claude .strategy-progress-fill {
+  background: var(--cl-accent);
+}
+body.theme-claude #strategy-dialog .strategy-author-pill[aria-pressed="true"],
+body.theme-claude #strategy-dialog #strategy-authors button[aria-pressed="true"] {
+  background: var(--cl-accent-soft);
+  border-color: var(--cl-accent-border);
+  color: var(--cl-accent);
+}
+body.theme-claude #pref-tabs button[aria-current="true"],
+body.theme-claude .pref-header-actions button[aria-current="true"] {
+  background: var(--cl-accent-soft);
+  color: var(--cl-accent);
+  border-color: var(--cl-accent-border);
+}
+body.theme-claude .pref-scope-pill[aria-checked="true"] {
+  background: var(--cl-accent);
+  border-color: var(--cl-accent);
+  color: #ffffff;
+}
+body.theme-claude .pref-card,
+body.theme-claude .pref-templates,
+body.theme-claude #pref-advanced {
+  background: var(--cl-surface);
+  border-color: var(--cl-border);
+}
+body.theme-claude .pref-template-card {
+  background: var(--cl-surface-soft);
+  border-color: var(--cl-border);
+}
+body.theme-claude .pref-legacy-archive {
+  background: var(--cl-sidebar);
+  border-color: var(--cl-border-strong);
+}
+body.theme-claude #pref-edit-form textarea:focus {
+  outline: 2px solid rgba(201, 100, 66, 0.25);
+  border-color: var(--cl-accent);
+}
+body.theme-claude #welcome .cards button {
+  background: var(--cl-surface);
+  border-color: var(--cl-border);
+  color: var(--cl-ink);
+}
+body.theme-claude #welcome .cards button:hover {
+  border-color: var(--cl-accent-border);
+  background: var(--cl-accent-soft);
+  color: var(--cl-accent-hover);
+}
+body.theme-claude #project-upload-btn {
+  background: var(--cl-surface);
+  border-color: var(--cl-border-strong);
+  color: var(--cl-ink);
+}
+body.theme-claude #project-upload-btn:hover {
+  background: var(--cl-accent-soft);
+  border-color: var(--cl-accent-border);
+  color: var(--cl-accent);
+}
+body.theme-claude #project-tree.drop-target,
+body.theme-claude #project-tree details.drop-target {
+  background: var(--cl-accent-soft);
+  border-color: var(--cl-accent);
+  outline-color: var(--cl-accent);
+}
+body.theme-claude #project-tree .file-rename-input {
+  border-color: var(--cl-accent);
+  background: #ffffff;
+}
+body.theme-claude #project-tree .file-item:hover,
+body.theme-claude #project-tree summary:hover {
+  background: #ebe8df;
+}
+body.theme-claude #project-tree .file-action-btn:hover {
+  background: #dfd9cc;
+}
+body.theme-claude #compile-fix-dialog {
+  background: var(--cl-bg);
+  border-color: var(--cl-border-strong);
+}
+body.theme-claude .compile-fix-diagnosis,
+body.theme-claude .compile-fix-card-head {
+  background: var(--cl-surface-soft);
+  border-color: var(--cl-border);
+}
+body.theme-claude .compile-fix-card {
+  background: var(--cl-surface);
+  border-color: var(--cl-border);
+}

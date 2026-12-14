@@ -14,6 +14,9 @@ class LocalizationTests(unittest.TestCase):
         html = lang.english_resource('index.html', (ROOT/'ui/index.html').read_text())
         self.assertIn('lang="en"', html)
         self.assertIn('What would you like to revise today?', html)
+        self.assertIn('aria-label="Conversation mode"', html)
+        self.assertIn('aria-pressed="true">Revise</button>', html)
+        self.assertIn('aria-pressed="false">Discuss only</button>', html)
         self.assertFalse(lang.CJK.search(html))
         with tempfile.TemporaryDirectory() as temp:
             for source in (ROOT/'ui').glob('*.js'):
@@ -21,6 +24,9 @@ class LocalizationTests(unittest.TestCase):
                 target = Path(temp)/source.name
                 target.write_text(translated)
                 subprocess.run(['node', '--check', str(target)], check=True, capture_output=True)
+                if source.name == 'workspace.js':
+                    self.assertIn('What would you like to discuss, verify, or compare?', translated)
+                    self.assertIn('Revise based on this discussion', translated)
                 if source.name not in ('language.js','writing-strategy.js'):
                     self.assertFalse(lang.CJK.search(translated), source.name)
 

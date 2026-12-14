@@ -1,11 +1,26 @@
 'use strict';
 const gcpFields={gcp_auth:'gcp-auth',gcp_key:'gcp-key',gcp_project:'gcp-project',gcp_location:'gcp-location',gcp_model:'gcp-model'};
 function gcpConfig(){return Object.fromEntries(Object.entries(gcpFields).map(([key,id])=>[key,$(id).value.trim()]));}
+const opencodeFields={opencode_plan:'opencode-plan',opencode_key:'opencode-key',opencode_model:'opencode-model'};
+function opencodeConfig(model){
+  return {opencode_plan:$('opencode-plan').value,opencode_key:$('opencode-key').value.trim(),opencode_model:model||$('opencode-model').value.trim()};
+}
+const assistantFields={openai_route:'openai-route',openai_key:'openai-key',openai_model:'openai-model',sub2api_url:'sub2api-url',sub2api_key:'sub2api-key',sub2api_model:'sub2api-model'};
+function assistantConfig(){
+  const config=Object.fromEntries(Object.entries(assistantFields).map(([key,id])=>[key,$(id).value.trim()]));
+  config.openai_route ||= 'openai';
+  return config;
+}
+function sub2apiConfig(){
+  const {sub2api_url,sub2api_key,sub2api_model}=assistantConfig();
+  return {sub2api_url,sub2api_key,sub2api_model};
+}
+const writerLabels={gcp:'GCP',gemini:'Gemini API',openai:'OpenAI',sub2api:'Sub2API',antigravity:'Antigravity CLI',opencode:'OpenCode API'};
 let selectedWriter=null;
 const writerEffortMemory=new Map();
 try{const saved=JSON.parse(localStorage.getItem('draft-writer-efforts')||'{}');for(const [key,value] of Object.entries(saved))if(['default','low','medium','high'].includes(value))writerEffortMemory.set(key,value);}catch{}
 function supportedEfforts(provider,model){
-  if(provider==='openai'){
+  if(['openai','sub2api'].includes(provider)){
     if(/^gpt-(5|6)([.-]|$)/.test(model)&&!['-pro','-chat','-image'].some(x=>model.includes(x)))return ['low','medium','high'];
     if(/^o[134](-|$)/.test(model)&&!model.includes('-pro')&&!/^o1-(mini|preview)/.test(model))return ['low','medium','high'];
   }else if(['gcp','gemini'].includes(provider)){
@@ -40,14 +55,20 @@ function configuredWriters(forTest=false){
   if(forTest||$('key').value.trim())add('gemini',$('model').value,$('gemini-models').value);
   if(forTest||$('openai-key').value.trim())add('openai',$('openai-writer-model').value.trim()||$('openai-model').value.trim()||'gpt-4.1',$('openai-writer-models').value);
   if(forTest)add('openai',$('openai-model').value.trim()||'gpt-4.1','');
+  if(forTest||$('sub2api-key').value.trim())add('sub2api',$('sub2api-writer-model').value||$('sub2api-model').value,$('sub2api-writer-models').value);
+  if(forTest)add('sub2api',$('sub2api-model').value,'');
+  add('antigravity',$('antigravity-model').value||'agy','');
+  if(forTest||$('opencode-key').value.trim())add('opencode',$('opencode-model').value,$('opencode-models').value);
   return entries;
 }
 function refreshComposerModels(){
   const picker=$('composer-model'),entries=configuredWriters();
-  const configured=entries.find(x=>x.provider===$('writer-provider').value);
-  const chosen=entries.find(x=>x.id===selectedWriter)||configured||entries[0];
+  const provider=$('writer-provider').value;
+  const configured=entries.find(x=>x.provider===provider);
+  const fallback=['opencode','sub2api'].includes(provider)?undefined:entries.find(x=>!['antigravity','opencode','sub2api'].includes(x.provider));
+  const chosen=entries.find(x=>x.id===selectedWriter)||configured||fallback;
   selectedWriter=chosen?.id||null;
-  picker.replaceChildren(...(entries.length?[]:[new Option('选择模型','')]),...entries.map(x=>new Option(x.model+' · '+({gcp:'GCP',gemini:'Gemini API',openai:'OpenAI'}[x.provider]),x.id)),new Option('配置模型…','settings'));
+  picker.replaceChildren(...(chosen?[]:[new Option('选择模型','')]),...entries.map(x=>new Option(x.model==='agy'&&x.provider==='antigravity'?writerLabels[x.provider]:x.model+' · '+writerLabels[x.provider],x.id)),new Option('配置模型…','settings'));
   picker.value=chosen?.id||'';
   refreshComposerEffort();
   picker.disabled=busy||(typeof settingsLoading!=='undefined'&&settingsLoading);
@@ -57,23 +78,40 @@ $('composer-model').onchange=()=>{
   const choice=$('composer-model').value;if(!choice)return;
   if(choice==='settings'){$('dialog').showModal();refreshComposerModels();return;}
   selectedWriter=choice;refreshComposerEffort();
-  status('下一条消息将使用：'+choice.slice(choice.indexOf(':')+1));
+  status('下一条消息将使用：'+(choice==='antigravity:agy'?'Antigravity CLI':choice.slice(choice.indexOf(':')+1)));
 };
 function updateProviderUI(){
   refreshComposerModels();
   const testPicker=$('test-model-picker'),previous=testPicker.value;
   const models=configuredWriters(true);
-  testPicker.replaceChildren(...models.map(x=>new Option(({gcp:'Vertex AI',gemini:'Gemini API',openai:'OpenAI'}[x.provider])+' · '+x.model,x.id)));
+  testPicker.replaceChildren(...models.map(x=>new Option(x.model==='agy'&&x.provider==='antigravity'?writerLabels[x.provider]:(x.provider==='gcp'?'Vertex AI':writerLabels[x.provider])+' · '+x.model,x.id)));
   if(models.some(x=>x.id===previous))testPicker.value=previous;
   const provider=$('writer-provider').value,cloud=provider==='gcp',mode=$('gcp-auth').value;
   $('gcp-settings').hidden=!cloud;$('gemini-settings').hidden=provider!=='gemini';$('openai-writer-settings').hidden=provider!=='openai';
+  $('antigravity-settings').hidden=provider!=='antigravity';
+  $('opencode-settings').hidden=provider!=='opencode';
+  $('sub2api-writer-settings').hidden=provider!=='sub2api';
   $('gcp-key-row').hidden=mode==='adc';$('gcp-project-row').hidden=false;$('gcp-location-row').hidden=mode==='express';$('gcp-adc-help').hidden=mode!=='adc';
-  $('writer-status').textContent=provider==='openai'?'OpenAI · '+($('openai-writer-model').value.trim()||$('openai-model').value.trim()||'gpt-4.1'):cloud?'GCP · '+($('gcp-model').value||'gemini-4-argon'):'Gemini API · '+($('model').value.replace('models/','')||'请选择模型');
+  const modelsByProvider={opencode:$('opencode-model').value.trim(),openai:$('openai-writer-model').value.trim()||$('openai-model').value.trim()||'gpt-4.1',sub2api:$('sub2api-writer-model').value.trim()||$('sub2api-model').value.trim(),antigravity:$('antigravity-model').value.trim(),gcp:$('gcp-model').value||'gemini-4-argon',gemini:$('model').value.replace('models/','')};
+  $('writer-status').textContent=provider==='antigravity'&&!modelsByProvider[provider]?writerLabels[provider]:writerLabels[provider]+' · '+(modelsByProvider[provider]||'请选择模型');
 }
 function writerConfig(){
   if(typeof settingsLoading!=='undefined'&&(settingsLoading||!settingsLoaded))throw new Error('正在恢复 API 配置，请稍等。');
   const choice=configuredWriters().find(x=>x.id===selectedWriter);
   const provider=choice?.provider||$('writer-provider').value||'gcp';
+  if(provider==='antigravity')return {provider,model:choice?.model||$('antigravity-model').value.trim()||'agy'};
+  if(provider==='sub2api'){
+    const config=sub2apiConfig();
+    const model=choice?.model||$('sub2api-writer-model').value.trim()||config.sub2api_model;
+    if(!config.sub2api_key||!model)throw new Error('请填写 Sub2API 的 Key 和模型。');
+    return {provider,model,config:{...config,sub2api_writer_model:model}};
+  }
+  if(provider==='opencode'){
+    const config=opencodeConfig(choice?.model);
+    if(!config.opencode_key)throw new Error('请在 API 设置中填写 OpenCode API Key。');
+    if(!config.opencode_model)throw new Error('请选择或输入有效的 OpenCode 模型 ID。');
+    return {provider,model:config.opencode_model,config};
+  }
   if(provider==='openai'){
     const key=$('openai-key').value.trim(),model=choice?.model||$('openai-writer-model').value.trim()||$('openai-model').value.trim()||'gpt-4.1';
     if(!key)throw new Error('请在 API 设置中填写 OpenAI API Key。');
@@ -137,16 +175,21 @@ function traceDetail(event){
   if(event.tool==='search_paper')return '搜索资料 · 找到 '+event.matches+' 处匹配';
   return '查看章节目录 · '+event.sections+' 个章节';
 }
-async function runWritingAgent(writer,prompt,signal){
-  const runId=W.uid(),config=writer.provider==='gcp'?{...writer.config,writer_provider:'gcp'}:writer.provider==='openai'?{writer_provider:'openai',openai_writer_model:writer.model}:{writer_provider:'gemini',gemini_key:writer.key,gemini_model:writer.model};
+async function runWritingAgent(writer,prompt,signal,mode='revise',skills=[]){
+  const runId=W.uid(),config={...assistantConfig(),writer_provider:writer.provider};
+  if(writer.provider==='gcp')Object.assign(config,writer.config);
+  if(writer.provider==='opencode')Object.assign(config,writer.config);
+  if(writer.provider==='sub2api')Object.assign(config,writer.config);
+  if(writer.provider==='antigravity')config.antigravity_model=writer.model==='agy'?'':writer.model;
+  if(writer.provider==='openai')config.openai_writer_model=writer.model;
+  if(writer.provider==='gemini')Object.assign(config,{gemini_key:writer.key,gemini_model:writer.model});
   const effort=writerEffortMemory.get(writer.provider+':'+writer.model.replace(/^models\//,''))||'default';
   config.writer_reasoning_effort=supportedEfforts(writer.provider,writer.model.replace(/^models\//,'')).includes(effort)?effort:'default';
-  config.openai_key=$('openai-key').value.trim();config.openai_model=$('openai-model').value.trim();
   const headers={'Content-Type':'application/json','X-Draft-Agent':'1'};
   const cancel=()=>{fetch('/api/agent/cancel',{method:'POST',headers,body:JSON.stringify({runId}),keepalive:true}).catch(()=>{});};
   signal.addEventListener('abort',cancel,{once:true});
   $('agent-activity').hidden=false;$('agent-activity').open=true;$('agent-events').textContent='默认只读取当前章节，尚未查阅其他资料。';
-  const events=[];events.prompt=prompt;events.writerLabel=writer.model===fableModel?'Claude':writer.provider==='openai'?'OpenAI':'Gemini';agentActivityByThread.set(agentActivityKey(),events);let result=null;
+  const events=[];events.prompt=prompt;events.writerLabel=writer.model===fableModel&&writer.provider==='gcp'?'Claude':['gcp','gemini'].includes(writer.provider)?'Gemini':writerLabels[writer.provider];agentActivityByThread.set(agentActivityKey(),events);let result=null;
   mountAgentTurn(events).scrollIntoView({block:'end',behavior:'smooth'});
   const started=Date.now();let stepStarted=started,lastEvent=started,phase='正在连接本地 Agent',timer,preview='',streamInfo='',roundHasText=false,currentRound=0;
   $('agent-output').hidden=true;$('agent-output-text').textContent='';
@@ -157,10 +200,11 @@ async function runWritingAgent(writer,prompt,signal){
     timer=setTimeout(tick,1000);
   };tick();
   try{
-    const response=await fetch('/api/agent/run' ,{method:'POST',headers,signal,body:JSON.stringify({runId,config,workspaceId:project.id,revision,sectionId:selected()?.id||null,prompt,selection:W.selectionRequest(selected())})});
+    const response=await fetch('/api/agent/run' ,{method:'POST',headers,signal,body:JSON.stringify({runId,config,workspaceId:project.id,revision,sectionId:selected()?.id||null,prompt,mode,selection:W.selectionRequest(selected()),...(skills.length?{skills}:{})})});
     if(!response.ok){let error;try{error=await response.json();}catch{}throw new Error(error?.error||'本地 Agent 未响应，请重新启动 Caret。');}
     const handle=event=>{
       lastEvent=Date.now();
+      if(mode==='discuss'&&event.type==='writer_delta')return;
       if(event.type==='writer_start'){currentRound=event.round;roundHasText=false;streamInfo='';phase='正在等待写作模型响应';stepStarted=Date.now();}
       if(event.type==='writer_status'){
         const labels={requesting:'请求已发起，等待写作模型响应',connected:'写作模型已响应，等待首批数据',receiving:'已收到模型数据，尚无正文',tool:'模型已返回工具请求，尚无正文',text:'写作模型正在输出回复',completed:'本轮模型输出结束'};
@@ -187,12 +231,74 @@ async function runWritingAgent(writer,prompt,signal){
 }
 ['writer-provider','gcp-auth','model'].forEach(id=>$(id).addEventListener('change',()=>{selectedWriter=null;updateProviderUI();}));
 ['gcp-model','openai-writer-model','openai-model','gcp-models','gemini-models','openai-writer-models','gcp-key','gcp-project','key','openai-key'].forEach(id=>$(id).addEventListener('input',updateProviderUI));
+['opencode-model','opencode-models','opencode-key','sub2api-key','sub2api-model','sub2api-writer-model','sub2api-writer-models','antigravity-model'].forEach(id=>$(id).addEventListener('input',updateProviderUI));
+
+function catalogConfig(provider){
+  if(provider==='gcp')return gcpConfig();
+  if(provider==='gemini')return {gemini_key:$('key').value.trim()};
+  if(provider==='openai')return {openai_key:$('openai-key').value.trim()};
+  if(provider==='sub2api')return sub2apiConfig();
+  if(provider==='opencode')return opencodeConfig();
+  return {};
+}
+async function loadModelCatalog(provider,button,picker,notice){
+  const config=catalogConfig(provider);
+  button.disabled=true;
+  notice.textContent='正在获取模型…';
+  try{
+    const response=await fetch('/api/models/list',{method:'POST',headers:{'Content-Type':'application/json','X-Draft-Settings':'1'},
+      signal:AbortSignal.timeout(35000),body:JSON.stringify({...config,writer_provider:provider})});
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.error||'获取模型失败，请重试。');
+    if(JSON.stringify(config)!==JSON.stringify(catalogConfig(provider))){
+      notice.textContent='配置已更改，请重新获取模型。';
+      return;
+    }
+    const original=picker.value;
+    const options=data.models.map(model=>new Option(model.name===model.id?model.id:model.name+' · '+model.id,model.id));
+    picker.replaceChildren(new Option('请选择模型',''),...options);
+    if(provider==='gemini'&&original&&!options.some(option=>option.value===original))
+      picker.append(new Option(original,original));
+    if(provider==='gemini')picker.value=original;
+    picker.hidden=false;
+    notice.textContent=data.source==='reference'?'密钥模式显示 Google Cloud 参考目录。选定后可测试连接。'
+      :data.models.length?'已获取模型，请从列表选择。':'此入口没有返回模型。';
+  }catch(e){notice.textContent=e.message||'获取模型失败，请重试。';}
+  finally{button.disabled=false;}
+}
+$('load').onclick=()=>loadModelCatalog('gemini',$('load'),$('model'),$('connection'));
+for(const target of document.querySelectorAll('[data-model-catalog]')){
+  const row=document.createElement('div');row.className='model-catalog-controls';
+  const button=document.createElement('button');button.type='button';button.textContent='获取模型';
+  const picker=document.createElement('select');picker.hidden=true;picker.setAttribute('aria-label','模型列表');
+  const notice=document.createElement('small');notice.setAttribute('role','status');
+  row.append(button,picker,notice);target.after(row);
+  const provider=target.dataset.modelCatalog;
+  const reset=()=>{picker.hidden=true;picker.replaceChildren();notice.textContent='';};
+  const controls={gcp:['gcp-auth','gcp-key','gcp-project','gcp-location'],openai:['openai-key'],
+    sub2api:['sub2api-url','sub2api-key'],opencode:['opencode-plan','opencode-key']};
+  for(const id of controls[provider]||[]){
+    $(id).addEventListener('input',reset);$(id).addEventListener('change',reset);
+  }
+  button.onclick=()=>loadModelCatalog(provider,button,picker,notice);
+  picker.onchange=()=>{
+    if(!picker.value)return;
+    target.value=picker.value;
+    target.dispatchEvent(new Event('input',{bubbles:true}));
+  };
+};
 $('test-model').onclick=async()=>{
   const button=$('test-model'),picker=$('test-model-picker'),status=$('model-test-result');
   const choice=configuredWriters(true).find(x=>x.id===picker.value);
   if(!choice)return;
   const {provider,model}=choice;
-  const config=provider==='gcp'?{...gcpConfig(),gcp_model:model}:provider==='gemini'?{gemini_model:model,gemini_key:$('key').value.trim()}:{openai_writer_model:model,openai_key:$('openai-key').value.trim()};
+  const config={};
+  if(provider==='gcp')Object.assign(config,gcpConfig(),{gcp_model:model});
+  if(provider==='gemini')Object.assign(config,{gemini_model:model,gemini_key:$('key').value.trim()});
+  if(provider==='openai')Object.assign(config,{openai_writer_model:model,openai_key:$('openai-key').value.trim()});
+  if(provider==='opencode')Object.assign(config,opencodeConfig(model));
+  if(provider==='sub2api')Object.assign(config,sub2apiConfig(),{sub2api_writer_model:model});
+  if(provider==='antigravity'&&model!=='agy')config.antigravity_model=model;
   if(provider==='gcp'&&model===fableModel)delete config.gcp_key;
   const label=picker.options[picker.selectedIndex].textContent;
   button.disabled=true;status.textContent=label+' · '+'正在测试…';

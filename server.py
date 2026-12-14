@@ -25,7 +25,14 @@ def safe_id(value):
     return value
 
 GCP_FIELDS={'gcp_auth','gcp_key','gcp_project','gcp_location','gcp_model','gcp_pdf_mode','gcp_bucket'}
-CONFIG_FIELDS={'gcp_models','gemini_models','openai_writer_models','gemini_key','gemini_model','openai_key','openai_model','openai_writer_model','writer_provider'} | GCP_FIELDS
+SUB2API_FIELDS={'sub2api_url','sub2api_key','sub2api_model','sub2api_writer_model'}
+ASSISTANT_FIELDS={'openai_route','openai_key','openai_model'} | SUB2API_FIELDS
+SUB2API_DEFAULT='http://127.0.0.1:18080/v1'
+OPENCODE_FIELDS={'opencode_plan', 'opencode_key', 'opencode_model'}
+OPENCODE_ENDPOINTS={'console': 'https://opencode.ai/inference', 'go': 'https://opencode.ai/inference/go'}
+OPENCODE_USER_AGENT='Caret/0.3.10'
+OPENCODE_MODEL_ID=re.compile(r'[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}')
+CONFIG_FIELDS={'gcp_models','gemini_models','openai_writer_models','gemini_key','gemini_model','openai_writer_model','writer_provider','opencode_models','sub2api_writer_models','antigravity_model'} | GCP_FIELDS | OPENCODE_FIELDS | ASSISTANT_FIELDS
 def config_location(server): return getattr(server,'config_dir',BASE/'.local')/'api-config.json'
 def read_config(server):
     path=config_location(server)
@@ -154,7 +161,7 @@ def paper_snapshot(server,payload):
 
 def writer_efforts(provider,model):
     # Conservative support list; unknown/legacy models retain their API defaults.
-    if provider=='openai':
+    if provider in {'openai','sub2api'}:
         if re.match(r'^gpt-(?:5|6)(?:[.-]|$)',model) and not any(x in model for x in ('-pro','-chat','-image')):
             return {'low','medium','high'}
         if re.match(r'^o[134](?:-|$)',model) and '-pro' not in model and not model.startswith(('o1-mini','o1-preview')):return {'low','medium','high'}
@@ -168,13 +175,183 @@ def writer_body(body,provider,model,effort):
     if effort=='default':return body
     if effort not in writer_efforts(provider,model):raise ValueError('当前模型不支持所选思考强度，请改用默认。')
     result=copy.deepcopy(body)
-    if provider=='openai':result['reasoningEffort']=effort
+    if provider in {'openai','sub2api'}:result['reasoningEffort']=effort
     else:result.setdefault('generationConfig',{})['thinkingConfig']={'thinkingLevel':effort.upper()}
     return result
 
 
-def writer_connection(config):
+def opencode_endpoint(plan):
+    endpoint=OPENCODE_ENDPOINTS.get(plan or 'console')
+    if not endpoint:
+        raise ValueError('请选择 OpenCode Console 或 OpenCode Go。')
+    return endpoint
+
+
+def opencode_models(plan):
+    url=opencode_endpoint(plan)+'/v1/models'
+    try:
+        request=urllib.request.Request(url, headers={'User-Agent':OPENCODE_USER_AGENT,'Accept':'application/json'})
+        with urllib.request.urlopen(request, timeout=15) as response:
+            catalog=json.load(response)['data']
+        models=[]
+        for entry in catalog:
+            if entry.get('type')!='chat' or not OPENCODE_MODEL_ID.fullmatch(entry.get('id','')):
+                continue
+            text_cost=entry.get('cost',{}).get('text',{})
+            if all(text_cost.get(direction,{}).get('price')==0 for direction in ('input','output')):
+                continue
+            models.append({'id':entry['id'], 'name':entry.get('name') or entry['id']})
+        return sorted(models, key=lambda model: model['name'].casefold())
+    except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        raise CloudError('无法加载 OpenCode 模型列表，请稍后重试。') from None
+
+
+def openai_connection(config, route, *, writer=False, require_model=True):
+    if route=='openai':
+        base='https://api.openai.com/v1'
+        service='OpenAI'
+    elif route=='sub2api':
+        raw=(config.get('sub2api_url') or SUB2API_DEFAULT).strip().rstrip('/')
+        parsed=urlparse(raw)
+        if (parsed.scheme not in {'http','https'} or parsed.hostname not in {'localhost','127.0.0.1','::1'}
+                or parsed.username is not None or parsed.query or parsed.fragment or parsed.params
+                or parsed.path not in {'','/v1','/v1/responses'}):
+            raise ValueError('Sub2API 地址应为本机 HTTP 或 HTTPS 地址，例如 http://127.0.0.1:18080/v1。')
+        host=f'[{parsed.hostname}]' if parsed.hostname=='::1' else parsed.hostname
+        port=parsed.port
+        base=f'{parsed.scheme}://{host}'+(f':{port}' if port else '')+'/v1'
+        service='Sub2API'
+    else:
+        raise ValueError('OpenAI 接口无效。')
+    key=config.get(route+'_key','')
+    if not key or not key.isascii() or any(c.isspace() for c in key) or 'redacted' in key.lower():
+        raise ValueError(f'请填写有效的 {service} API Key。')
+    model=(config.get(route+'_writer_model') if writer else None) or config.get(route+'_model')
+    if not model and route=='openai':
+        model='gpt-4.1'
+    if require_model and (not model or not OPENCODE_MODEL_ID.fullmatch(model)):
+        raise ValueError(f'请选择有效的 {service} 模型。')
+    return base,key,model,service
+
+
+def assistant_response(config, body, timeout):
+    route=config.get('openai_route') or 'openai'
+    base,key,model,service=openai_connection(config,route)
+    request={**body,'model':model,'store':False}
+    try:
+        return cloud_json(base+'/responses',{'Content-Type':'application/json','Authorization':'Bearer '+key},
+                          json.dumps(request).encode(),'POST',timeout=timeout)
+    except CloudError as e:
+        hint={401:'请检查此入口的 API Key。',403:'请检查模型访问权限。',429:'请检查额度或稍后重试。'}.get(e.code,'请检查模型或连接后重试。')
+        raise CloudError(f'{service} 请求失败（HTTP {e.code}）。{hint}',e.code) from None
+
+
+def model_catalog(provider, config):
+    if provider=='antigravity':
+        from antigravity_writer import list_models
+        return {'models':list_models()}
+    if provider=='opencode':
+        return {'models':opencode_models(config.get('opencode_plan'))}
+    if provider in {'openai','sub2api'}:
+        base,key,_,_=openai_connection(config,provider,require_model=False)
+        url=base+'/models'
+        headers={'Authorization':'Bearer '+key}
+    elif provider=='gemini':
+        key=config.get('gemini_key','')
+        if not key or not key.isascii() or any(c.isspace() for c in key):
+            raise ValueError('请填写 Gemini API Key。')
+        url='https://generativelanguage.googleapis.com/v1beta/models'
+        headers={'x-goog-api-key':key}
+    elif provider=='gcp':
+        mode=config.get('gcp_auth') or 'express'
+        if mode in {'express','standard_key'}:
+            # Publisher model discovery uses OAuth. Key authentication still works for generation.
+            if not config.get('gcp_key'):
+                raise ValueError('请填写 GCP API Key。')
+            ids=['gemini-4-argon','gemini-4-carbon','gemini-3.1-pro-preview','gemini-3-flash-preview','gemini-2.5-pro','gemini-2.5-flash']
+            if config.get('gcp_project'):
+                ids.append('claude-fable-5-2')
+            return {'models':[{'id':model,'name':model} for model in ids],'source':'reference'}
+        endpoint,headers=gcp_connection({**config,'gcp_model':'gemini-4-argon'})
+        url=urlparse(endpoint)._replace(path='/v1beta1/publishers/google/models').geturl()
+    else:
+        raise ValueError('写作服务无效')
+    models={}
+    token=''
+    try:
+        for _ in range(10):
+            page=('?'+urlencode({'pageSize':100, **({'pageToken':token} if token else {})})
+                  if provider in {'gemini','gcp'} else '')
+            with urllib.request.urlopen(urllib.request.Request(url+page,headers=headers),timeout=8) as response:
+                catalog=json.load(response)
+            for item in catalog.get({'gemini':'models','gcp':'publisherModels'}.get(provider,'data'),[]):
+                model=item.get('id') or item.get('name','').rsplit('/',1)[-1]
+                if not OPENCODE_MODEL_ID.fullmatch(model):
+                    continue
+                if provider=='gemini' and 'generateContent' not in item.get('supportedGenerationMethods',[]):
+                    continue
+                if provider=='gcp' and not model.startswith('gemini-'):
+                    continue
+                models[model]={'id':model,'name':item.get('displayName') or model}
+            token=catalog.get('nextPageToken')
+            if not token or provider not in {'gemini','gcp'}:
+                break
+    except urllib.error.HTTPError as e:
+        raise CloudError(f'获取模型失败（HTTP {e.code}）。请检查此入口的认证配置。',e.code) from None
+    except (OSError,ValueError,TypeError,AttributeError):
+        raise CloudError('无法获取模型列表，请检查连接后重试。') from None
+    if provider=='gcp' and config.get('gcp_project'):
+        models['claude-fable-5-2']={'id':'claude-fable-5-2','name':'Claude Fable 5.2'}
+    return {'models':sorted(models.values(),key=lambda item:item['name'].casefold())}
+
+
+def writer_connection(config, *, session_id=None):
     provider=config.get('writer_provider') or 'gcp'
+    if provider=='antigravity':
+        import antigravity_writer
+        binary=antigravity_writer.executable()
+
+        model=config.get('antigravity_model') or 'agy'
+        if not OPENCODE_MODEL_ID.fullmatch(model):
+            raise ValueError('请选择有效的 Antigravity CLI 模型。')
+
+        def generate(body, timeout):
+            return stream(body,timeout,lambda text:None,lambda:None)
+
+        def stream(body, timeout, on_text, check, on_status=None):
+            if model=='agy':
+                return antigravity_writer.generate(binary, body, timeout, check)
+            return antigravity_writer.generate(binary, body, timeout, check, model=model)
+
+        generate.stream=stream
+        generate.provider=provider
+        generate.reasoning_effort='default'
+        generate.label='Antigravity CLI'
+        return provider,model,generate
+    if provider=='opencode':
+        import openai_writer
+        endpoint=opencode_endpoint(config.get('opencode_plan'))+'/openai/v1/responses'
+        key=config.get('opencode_key','')
+        if not key or not key.isascii() or any(c.isspace() for c in key) or 'redacted' in key.lower():
+            raise ValueError('请在 API 设置中填写 OpenCode API Key。')
+        model=config.get('opencode_model','')
+        if not OPENCODE_MODEL_ID.fullmatch(model):
+            raise ValueError('请选择或输入有效的 OpenCode 模型 ID。')
+        headers={'User-Agent':OPENCODE_USER_AGENT, 'Accept':'text/event-stream',
+                 'X-Opencode-Session':session_id or 'ses_'+uuid.uuid4().hex}
+
+        def stream(body,timeout,on_text,check,on_status=None):
+            return openai_writer.generate(key,model,body,timeout,on_text,check,on_status,
+                                          endpoint=endpoint,service='OpenCode API',extra_headers=headers)
+
+        def generate(body,timeout):
+            return stream(body,timeout,lambda text:None,lambda:None)
+
+        generate.stream=stream
+        generate.provider=provider
+        generate.reasoning_effort='default'
+        generate.label='OpenCode API'
+        return provider,model,generate
     if provider=='gcp':
         url,headers=gcp_connection(config)
         # Function-call ids and response parts are supported by this API version.
@@ -186,11 +363,8 @@ def writer_connection(config):
         if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}',model): raise ValueError('请先选择备用 Gemini 模型')
         url='https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent'
         headers={'Content-Type':'application/json','x-goog-api-key':key}
-    elif provider=='openai':
-        key=config.get('openai_key','')
-        if not key or any(c.isspace() for c in key) or 'redacted' in key.lower(): raise ValueError('请填写真实的 OpenAI API Key')
-        model=config.get('openai_writer_model') or config.get('openai_model') or 'gpt-4.1'
-        if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}',model): raise ValueError('请填写有效的 OpenAI 写作模型 ID')
+    elif provider in {'openai','sub2api'}:
+        base,key,model,service=openai_connection(config,provider,writer=True)
     else: raise ValueError('写作服务无效')
     effort=config.get('writer_reasoning_effort') or 'default'
     if effort not in {'default','low','medium','high'}:raise ValueError('思考强度无效')
@@ -201,15 +375,18 @@ def writer_connection(config):
         if claude:
             import claude_writer
             return claude_writer.generate(url,headers,body,timeout,cloud_json)
-        if provider=='openai':
-            import openai_writer
-            return openai_writer.generate(key,model,body,timeout,lambda text:None,lambda:None)
+        if provider in {'openai','sub2api'}:
+            return stream(body,timeout,lambda text:None,lambda:None)
         return cloud_json(url,headers,json.dumps(body).encode(),'POST',timeout=timeout)
     def stream(body,timeout,on_text,check,on_status=None):
         body=writer_body(body,provider,model,effort)
         if provider=='openai':
             import openai_writer
             return openai_writer.generate(key,model,body,timeout,on_text,check,on_status)
+        if provider=='sub2api':
+            import openai_writer
+            return openai_writer.generate(key,model,body,timeout,on_text,check,on_status,
+                                          endpoint=base+'/responses',service=service)
         import gemini_stream
         try:return gemini_stream.generate(url,headers,body,timeout,on_text,check,on_status)
         except (urllib.error.URLError,TimeoutError,OSError) as e:
@@ -217,12 +394,18 @@ def writer_connection(config):
     if not claude:generate.stream=stream
     generate.provider=provider
     generate.reasoning_effort=effort
-    generate.label='OpenAI' if provider=='openai' else 'Claude' if claude else 'Gemini'
+    generate.label=service if provider in {'openai','sub2api'} else 'Claude' if claude else 'Gemini'
     return provider,model,generate
 
 
 def prepare_agent(server,payload):
+    from agent_files import validate_extra_skills
     from writing_agent import WritingAgent
+    mode=payload.get('mode','revise')
+    if mode not in ('revise','discuss'):raise ValueError('无效的对话模式。')
+    if 'skill' in payload and 'skills' in payload:
+        raise ValueError('请只提供 skill 或 skills 中的一项。')
+    skills = validate_extra_skills('writer', payload.get('skills', [payload['skill']] if 'skill' in payload else []))
     folder,state=paper_snapshot(server,payload)
     if payload.get('revision')!=state['revision']: raise ValueError('稿件版本已变化，请先从文件夹重载后再发送。')
     prompt=payload.get('prompt')
@@ -230,25 +413,28 @@ def prepare_agent(server,payload):
     section_id=payload.get('sectionId')
     target=next((s for s in state['sections'] if s['id']==section_id),None) if section_id else None
     if section_id and target is None: raise ValueError('所选章节不存在')
-    if target and not target.get('initialized'): raise ValueError('请先提取并核对当前章节原稿')
+    if mode=='revise' and target and not target.get('initialized'): raise ValueError('请先提取并核对当前章节原稿')
     if payload.get('selection') is not None:
         import paragraph_selection
         target=copy.deepcopy(target)
         focus=paragraph_selection.validate(target,payload['selection'])
         target['selected_passage']=focus
     overrides=payload.get('config',{})
-    fields=GCP_FIELDS|{'writer_reasoning_effort','gemini_key','gemini_model','writer_provider','openai_key','openai_model','openai_writer_model'}
+    fields=GCP_FIELDS|OPENCODE_FIELDS|ASSISTANT_FIELDS|{'writer_reasoning_effort','gemini_key','gemini_model','writer_provider','openai_writer_model','antigravity_model'}
     if not isinstance(overrides,dict) or set(overrides)-fields or any(not isinstance(v,str) or len(v)>8192 for v in overrides.values()): raise ValueError('模型配置无效')
     with LOCK: config={**read_config(server),**{k:v.strip() for k,v in overrides.items()}}
-    provider,model,generate=writer_connection(config)
+    if config.get('writer_provider')=='opencode':
+        thread=target if target is not None else state.get('general',{})
+        conversation=json.dumps([state['id'],section_id,thread.get('conversationId'),thread.get('contextStart')])
+        session_id='ses_'+uuid.uuid5(uuid.NAMESPACE_URL,conversation).hex
+        provider,model,generate=writer_connection(config,session_id=session_id)
+    else:
+        provider,model,generate=writer_connection(config)
     run_id=safe_id(payload.get('runId'))
     def assistant_generate(body,timeout):
-        key=config.get('openai_key','')
-        if not key or any(c.isspace() for c in key) or 'redacted' in key.lower(): raise ValueError('GPT 查证需要 OpenAI API Key，请在 API 设置中填写。')
-        request={**body,'model':config.get('openai_model') or 'gpt-4.1'}
-        try: return cloud_json('https://api.openai.com/v1/responses',{'Content-Type':'application/json','Authorization':'Bearer '+key},json.dumps(request).encode(),'POST',timeout=timeout)
-        except CloudError as e: raise ValueError('OpenAI 资料助理请求失败（HTTP '+str(e.code)+'），请检查 Key、模型权限、额度或网络。') from None
-    return WritingAgent,folder,state,target,prompt,generate,run_id,provider,model,assistant_generate
+        try: return assistant_response(config,body,timeout)
+        except CloudError as e: raise ValueError(str(e)) from None
+    return WritingAgent,folder,state,target,prompt,generate,run_id,provider,model,assistant_generate,mode,skills
 
 
 def read_state(folder):
@@ -342,6 +528,16 @@ class Handler(BaseHTTPRequestHandler):
                 if self.headers.get('X-Draft-Settings')!='1': return self.response(403,{'error':'请通过本地设置页面访问'})
                 with LOCK: config=read_config(self.server)
                 return self.response(200,{'settings':config,'supportedFields':sorted(CONFIG_FIELDS)})
+            if path.path=='/api/opencode/models':
+                if self.headers.get('X-Draft-Settings')!='1':
+                    return self.response(403,{'error':'请通过本地设置页面访问'})
+                plan=parse_qs(path.query).get('plan',['console'])[0]
+                try:
+                    return self.response(200,{'models':opencode_models(plan)})
+                except CloudError as e:
+                    return self.response(502,{'error':str(e)})
+                except ValueError as e:
+                    return self.response(400,{'error':str(e)})
             if path.path.startswith('/api/agent-files'):
                 if self.headers.get('X-Draft-Instructions')!='1':return self.response(403,{'error':'请通过 Agent 管理页面访问'})
                 import agent_files
@@ -369,16 +565,30 @@ class Handler(BaseHTTPRequestHandler):
                 import style_library as library
                 query=parse_qs(path.query);root=getattr(self.server,'library_root',BASE/'style-library')
                 if path.path=='/api/style-library':return self.response(200,{'items':library.catalog(root),'roles':library.ROLES,'root':str(root)})
+                if path.path=='/api/style-library/collections':
+                    import style_memory as memory
+                    result=library.collections(root)
+                    for paper in result['items']:
+                        paper['author']=memory.author_of(paper)
+                    return self.response(200,result)
                 if path.path=='/api/style-library/strategy':
                     import style_memory as memory
                     folder=self.server.root/safe_id(query.get('workspaceId',[''])[0])
                     if folder.is_symlink() or not (folder/'workspace.json').is_file():raise ValueError('Project 不存在')
                     state=read_state(folder);target=next((s for s in state['sections'] if s['id']==query.get('sectionId',[''])[0]),None)
-                    dashboard=memory.dashboard(root,folder,target.get('title','') if target else '',target)
-                    return self.response(200,{'settings':memory.settings(folder),'sections':memory.SECTIONS,'authors':memory.AUTHORS,'dashboard':dashboard})
+                    config=memory.settings(folder)
+                    section=config.get('section_types',{}).get(target['id'],memory.section_key(target['title'])) if target else None
+                    selection=memory.section_selection(folder,target['id']) if target else None
+                    if selection is None:
+                        selection={'collection':library.DEFAULT_COLLECTION,'paper_ids':library.selected(folder)['paper_ids'],'goal':config['goal']}
+                    dashboard=memory.dashboard(root,folder,target['title'] if target else '',target)
+                    return self.response(200,{'settings':config,'sections':memory.SECTIONS,'dashboard':dashboard,
+                                              'section':section,'selection':selection})
                 if path.path=='/api/style-library/memory':
                     import style_memory as memory
-                    return self.response(200,memory.read(root,query.get('author',[''])[0],query.get('section',[''])[0]))
+                    col=query.get('collection',[''])[0]
+                    sec=query.get('section',[''])[0]
+                    return self.response(200,memory.read_collection(root,col,sec) if col else memory.read(root,query.get('author',[''])[0],sec))
                 if path.path=='/api/style-library/analysis':
                     p=library.read(root,query.get('id',[''])[0])
                     return self.response(200,{'paper':library.summary(p),'overviews':[a['overview'] for a in p['analyses']]})
@@ -390,6 +600,14 @@ class Handler(BaseHTTPRequestHandler):
                     if folder.is_symlink() or not (folder/'workspace.json').is_file():raise ValueError('Project 不存在')
                     return self.response(200,library.selected(folder))
                 return self.response(404,{'error':'未知论文库接口'})
+            if path.path=='/api/bib/overview':
+                if self.headers.get('X-Draft-Agent')!='1': return self.response(403,{'error':'请通过Project访问引用助手'})
+                query=parse_qs(path.query)
+                folder=self.server.root/safe_id(query.get('workspaceId',[''])[0])
+                if folder.is_symlink() or not (folder/'workspace.json').is_file(): raise ValueError('Project 不存在')
+                with LOCK: state=read_state(folder)
+                import bib_assistant
+                return self.response(200,bib_assistant.overview(folder,state,query.get('sectionId',[''])[0]))
             if path.path=='/api/health': return self.response(200,{'app':'paper-local','root':str(self.server.root),'writingMode':'langgraph-on-demand'})
             if path.path in {'/api/workspaces','/api/projects'}:
                 import projects
@@ -479,7 +697,7 @@ class Handler(BaseHTTPRequestHandler):
             if path.path=='/en':
                 self.send_response(302);self.send_header('Location','/en/');self.end_headers();return
             name=(path.path[4:] if english else path.path.lstrip('/')) or 'index.html'
-            if name not in {'preferences.js','preferences.css','overleaf.js','overleaf.css','project-browser.js','project-browser.css','latex-highlight.js','source-shortcuts.js','split-workspace.js','split-workspace.css','language.js','index.html','style.css','app.js','workspace.js','workspace-core.js','workspace.css','settings.js','providers.js','markdown.js','markdown.css','latex.js','latex.css','projects.js','projects.css','agent-files.js','agent-files.css','style-library.js','style-library.css','writing-strategy.js','writing-strategy.css'} and not re.fullmatch(r'vendor/(?:marked\.umd\.js|purify\.min\.js|katex\.min\.(?:js|css)|fonts/[A-Za-z0-9_-]+\.(?:woff2?|ttf))',name): return self.response(404,{'error':'Not found'})
+            if name not in {'preferences.js','preferences.css','overleaf.js','overleaf.css','project-browser.js','project-browser.css','latex-highlight.js','source-shortcuts.js','split-workspace.js','split-workspace.css','language.js','index.html','style.css','app.js','workspace.js','workspace-core.js','workspace.css','settings.js','providers.js','markdown.js','markdown.css','latex.js','latex.css','projects.js','projects.css','agent-files.js','agent-files.css','style-library.js','style-library.css','writing-strategy.js','writing-strategy.css','consistency.js','consistency.css','tighten.js','tighten.css','bib-assistant.js','bib-assistant.css','latex-preview.js','latex-preview.css','claude-theme.css'} and not re.fullmatch(r'vendor/(?:marked\.umd\.js|purify\.min\.js|katex\.min\.(?:js|css)|fonts/[A-Za-z0-9_-]+\.(?:woff2?|ttf))',name): return self.response(404,{'error':'Not found'})
             raw=(BASE/'ui'/name).read_bytes()
             if english and not name.startswith('vendor/') and name.endswith(('.html','.js')):raw=localization.english_resource(name,raw.decode()).encode()
             self.send_response(200);self.send_header('Content-Type',{'.js':'text/javascript','.css':'text/css'}.get(Path(name).suffix) or mimetypes.guess_type(name)[0] or 'application/octet-stream');self.send_header('Content-Length',str(len(raw)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(raw)
@@ -530,7 +748,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 import agent_files
                 size=int(self.headers.get('Content-Length','0'))
-                if not 0<size<=80000:raise ValueError('Agent 文件请求过大')
+                if not 0<size<=128*1024:raise ValueError('Agent 文件请求过大')
                 payload=json.loads(self.rfile.read(size))
                 if not isinstance(payload,dict):raise ValueError('Agent 文件请求无效')
                 with LOCK:
@@ -549,7 +767,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not 0<size<=35*1024*1024:raise ValueError('论文库请求过大')
                 payload=json.loads(self.rfile.read(size));root=getattr(self.server,'library_root',BASE/'style-library')
                 if not isinstance(payload,dict):raise ValueError('论文库请求格式无效')
-                if route in {'/api/style-library/recommend','/api/style-library/adopt-strategy','/api/style-library/strategy-settings','/api/style-library/section-type','/api/style-library/save-memory','/api/style-library/build-memory'}:
+                if route in {'/api/style-library/recommend','/api/style-library/adopt-strategy','/api/style-library/strategy-settings','/api/style-library/section-type','/api/style-library/save-memory','/api/style-library/build-memory','/api/style-library/section-selection'}:
                     import style_memory as memory,agent_files
                     folder=None;state=None;target=None
                     if route not in {'/api/style-library/save-memory','/api/style-library/build-memory'}:
@@ -561,29 +779,59 @@ class Handler(BaseHTTPRequestHandler):
                     if route=='/api/style-library/section-type':
                         with LOCK:result=memory.set_section_type(folder,read_state(folder),payload.get('sectionId'),payload.get('section'))
                         return self.response(200,result)
+                    if route=='/api/style-library/section-selection':
+                        with LOCK:
+                            result=memory.save_section_selection(root,folder,read_state(folder),payload.get('sectionId'),
+                                payload.get('collection'),payload.get('paper_ids'),payload.get('goal',''))
+                        return self.response(200,result)
                     if route=='/api/style-library/strategy-settings':
                         with LOCK:result=memory.set_settings(folder,payload.get('mode'),payload.get('goal',''))
                         return self.response(200,result)
                     if route=='/api/style-library/adopt-strategy':
                         with LOCK:result=memory.adopt(folder,read_state(folder),payload.get('proposal_id'),payload.get('index'))
                         return self.response(200,result)
-                    if route=='/api/style-library/save-memory':return self.response(200,memory.save(root,payload.get('author'),payload.get('section'),payload.get('text'),payload.get('sha256')))
+                    if route=='/api/style-library/save-memory':
+                        col=payload.get('collection')
+                        saved=memory.save_collection(root,col,payload.get('section'),payload.get('text'),payload.get('sha256')) if col else memory.save(root,payload.get('author'),payload.get('section'),payload.get('text'),payload.get('sha256'))
+                        return self.response(200,saved)
                     config=read_config(self.server)
-                    if not config.get('openai_key'):raise ValueError('请先配置 OpenAI Key')
                     def strategy_generate(body):
-                        body['model']=config.get('openai_model') or 'gpt-4.1'
-                        return cloud_json('https://api.openai.com/v1/responses',{'Content-Type':'application/json','Authorization':'Bearer '+config['openai_key']},json.dumps(body).encode(),'POST',timeout=180)
+                        return assistant_response(config,body,180)
                     skill='synthesize_style_memory' if route.endswith('build-memory') else 'recommend_writing_strategy'
                     rules=agent_files.bundle('stylist',skill=skill,base=getattr(self.server,'instruction_base',BASE))
-                    if route.endswith('build-memory'):result=memory.build(root,payload.get('author'),payload.get('section'),strategy_generate,rules['instructions'])
+                    if route.endswith('build-memory'):
+                        col=payload.get('collection')
+                        result=memory.build_collection(root,col,payload.get('section'),strategy_generate,rules['instructions']) if col else memory.build(root,payload.get('author'),payload.get('section'),strategy_generate,rules['instructions'])
                     else:
                         if target is None:raise ValueError('请先选择当前章节')
+                        section=memory.settings(folder).get('section_types',{}).get(target['id'],memory.section_key(target['title']))
+                        if not section or payload.get('section')!=section:
+                            raise ValueError('请先保存当前章节类型')
+                        paper_ids=payload.get('paper_ids')
+                        if not isinstance(paper_ids,list):
+                            raise ValueError('请勾选本轮的参考论文')
                         import preferences
-                        rules['instructions']+=preferences.instructions(preference_store(self.server).snapshot(state['id'],target['id'],payload.get('section')))
-                        result=memory.recommend(root,folder,state,target,payload.get('section'),payload.get('goal',''),payload.get('mode','auto'),strategy_generate,rules['instructions'])
+                        rules['instructions']+=preferences.instructions(preference_store(self.server).snapshot(state['id'],target['id'],section))
+                        result=memory.recommend(root,folder,state,target,section,payload.get('goal',''),'auto',strategy_generate,
+                                                rules['instructions'],paper_ids=paper_ids)
                     return self.response(200,result)
                 if route=='/api/style-library/upload':
-                    result=library.ingest(base64.b64decode(payload.get('data',''),validate=True),payload.get('name','paper.pdf'),root)
+                    group=payload.get('collection')
+                    with library.LOCK:
+                        if group is not None:
+                            library.require_collection(root,group)
+                        result=library.ingest(base64.b64decode(payload.get('data',''),validate=True),payload.get('name','paper.pdf'),root)
+                        if group is not None and group!=library.DEFAULT_COLLECTION:
+                            library.update_collection(root,'move',ident=group,ids=[result['id']])
+                        else:
+                            auto_grouped=library.auto_group_authors(root)
+                            if auto_grouped:result['auto_grouped']=auto_grouped
+                elif route=='/api/style-library/collections':
+                    ident=library.update_collection(root,payload.get('action'),ident=payload.get('collection'),
+                                                     name=payload.get('name'),ids=payload.get('paper_ids'))
+                    return self.response(200,{'id':ident})
+                elif route=='/api/style-library/delete':
+                    result=library.delete_paper(root,payload.get('paper_id'))
                 elif route=='/api/style-library/search':result=library.search(root,payload.get('paper_ids'),payload.get('role',''),payload.get('query',''))
                 elif route=='/api/style-library/selection':
                     folder=self.server.root/safe_id(payload.get('workspaceId'))
@@ -593,15 +841,15 @@ class Handler(BaseHTTPRequestHandler):
                 elif route=='/api/style-library/analyze':
                     import agent_files
                     config=read_config(self.server)
-                    if not config.get('openai_key'):raise ValueError('请先在 API 设置中配置 OpenAI Key')
                     rules=agent_files.bundle('stylist',skill='analyze_style',base=getattr(self.server,'instruction_base',BASE))
                     def analyze(body):
-                        body['model']=config.get('openai_model') or 'gpt-4.1'
-                        return cloud_json('https://api.openai.com/v1/responses',{'Content-Type':'application/json','Authorization':'Bearer '+config['openai_key']},json.dumps(body).encode(),'POST',timeout=180)
+                        return assistant_response(config,body,180)
                     result=library.analyze_next(root,payload.get('paper_id'),analyze,rules['instructions'])
                 else:raise ValueError('未知论文库操作')
                 return self.response(200,result)
-            except CloudError as e:return self.response(502,{'error':'GPT 风格分析失败（HTTP '+str(e.code)+'），已完成的批次保留，请检查额度、模型或网络后继续。'})
+            except CloudError as e:
+                task={'recommend':'生成写作方案','build-memory':'归纳作者规则','analyze':'分析论文风格'}.get(route.rsplit('/',1)[-1],'写作请求')
+                return self.response(502,{'error':task+'失败。'+str(e)})
             except (ValueError,KeyError,TypeError,OSError) as e:return self.response(400,{'error':str(e)})
         if route.startswith('/api/projects/'):
             if self.headers.get('X-Draft-Project')!='1':return self.response(403,{'error':'请通过 Project 管理页面操作'})
@@ -630,6 +878,7 @@ class Handler(BaseHTTPRequestHandler):
                 size=int(self.headers.get('Content-Length','0'))
                 if not 0<size<=56*1024*1024:raise ValueError('请求过大或为空')
                 payload=json.loads(self.rfile.read(size))
+                if not isinstance(payload,dict):raise ValueError('LaTeX 请求格式无效。')
                 if route in ('/api/latex/import','/api/latex/import-folder'):
                     raw=latex.folder_archive(payload.get('entries')) if route.endswith('import-folder') else base64.b64decode(payload.get('zipData',''),validate=True)
                     with LOCK:
@@ -654,6 +903,25 @@ class Handler(BaseHTTPRequestHandler):
                         result=latex.compile_project(folder,copy.deepcopy(state),source_data=source_data)
                     finally:LATEX_BUILD_LOCK.release()
                     return self.response(200,result)
+                if route=='/api/latex/diagnose-fix':
+                    import latex_fixer
+                    force_ai=payload.get('forceAi', False)
+                    if type(force_ai) is not bool:raise ValueError('AI 诊断选项无效。')
+                    config=read_config(self.server)
+                    try:
+                        openai_connection(config, config.get('openai_route') or 'openai')
+                    except ValueError:
+                        gen=None
+                    else:
+                        gen=lambda body: assistant_response(config,body,120)
+                    result=latex_fixer.diagnose_compile_error(folder,copy.deepcopy(state),generate=gen,force_ai=force_ai)
+                    if self.headers.get('X-Draft-Language')=='en':
+                        result['diagnosis']=localization.system_text(result['diagnosis'])
+                        for error in result['errors']:
+                            error['message']=localization.system_text(error['message'])
+                        for patch in result['patches']:
+                            patch['reason']=localization.system_text(patch['reason'])
+                    return self.response(200,result)
                 with LOCK:
                     state=read_state(folder)
                     if route!='/api/latex/file' and payload.get('revision')!=state['revision']:raise ValueError('稿件版本已变化，请重新载入')
@@ -669,13 +937,80 @@ class Handler(BaseHTTPRequestHandler):
                         name=payload.get('main')
                         if name not in state['latex']['mains']:raise ValueError('请选择项目内的主文档')
                         state['latex']['main']=name;latex.refresh(folder,state,True)
+                    elif route=='/api/latex/rename':
+                        saved_file['path']=latex.rename_file(folder,state,payload.get('path'),payload.get('newPath'))
+                    elif route=='/api/latex/upload-files':
+                        saved_file['paths']=latex.upload_files(folder,state,payload.get('entries'))
+                    elif route=='/api/latex/delete-file':
+                        saved_file['path']=latex.delete_file(folder,state,payload.get('path'))
+                    elif route=='/api/latex/apply-fix':
+                        import latex_fixer
+                        if 'sourceHash' in payload and payload['sourceHash']!=state['latex']['sourceHash']:
+                            raise latex.SourceFileChanged('源码已修改，请重新编译后诊断。')
+                        def save_fixed_state(updated):
+                            updated['revision']+=1
+                            updated['updated']=now()
+                            write_state(folder,updated,None)
+                        saved_file.update(latex_fixer.apply_fixes(folder,state,payload.get('patches'),save_state=save_fixed_state))
+                        return self.response(200,{'state':state,'folder':str(folder),'pdfData':None,**saved_file})
                     else:return self.response(404,{'error':'未知 LaTeX 操作'})
                     state['revision']+=1;state['updated']=now();write_state(folder,state,None)
                 return self.response(200,{'state':state,'folder':str(folder),'pdfData':None,**saved_file})
             except latex.SourceFileChanged as e:
                 return self.response(409,{'error':str(e),'code':'source_changed'})
+            except CloudError as e:
+                return self.response(502,{'error':str(e)})
             except (ValueError,KeyError,TypeError,OSError) as e:return self.response(400,{'error':str(e)})
             return
+        if route in {'/api/consistency/check','/api/consistency/deep-review'}:
+            if self.headers.get('X-Draft-Agent')!='1': return self.response(403,{'error':'请通过Project访问一致性体检'})
+            try:
+                size=int(self.headers.get('Content-Length','0'))
+                if not 0<size<=64*1024: raise ValueError('体检请求大小无效')
+                payload=json.loads(self.rfile.read(size))
+                if not isinstance(payload,dict): raise ValueError('体检请求格式无效')
+                folder=self.server.root/safe_id(payload.get('workspaceId'))
+                if folder.is_symlink() or not (folder/'workspace.json').is_file(): raise ValueError('Project 不存在')
+                with LOCK: state=read_state(folder)
+                import consistency_check
+                if route=='/api/consistency/check':
+                    return self.response(200,consistency_check.check_project(folder,state))
+                config=read_config(self.server)
+                def review_generate(body):
+                    return assistant_response(config,body,180)
+                return self.response(200,consistency_check.deep_review(folder,state,review_generate))
+            except (ValueError,KeyError,TypeError,OSError) as e: return self.response(400,{'error':str(e)})
+            except Exception as e: return self.response(502,{'error':str(e) or '资料助理深度复核失败'})
+        if route in {'/api/bib/search','/api/bib/extract','/api/bib/append','/api/bib/validate','/api/bib/section-papers','/api/bib/delete-paper'}:
+            if self.headers.get('X-Draft-Agent')!='1': return self.response(403,{'error':'请通过Project访问引用助手'})
+            try:
+                size=int(self.headers.get('Content-Length','0'))
+                if not 0<size<=35*1024*1024: raise ValueError('引用助手请求大小无效')
+                payload=json.loads(self.rfile.read(size))
+                if not isinstance(payload,dict): raise ValueError('引用助手请求格式无效')
+                folder=self.server.root/safe_id(payload.get('workspaceId'))
+                if folder.is_symlink() or not (folder/'workspace.json').is_file(): raise ValueError('Project 不存在')
+                with LOCK: state=read_state(folder)
+                import bib_assistant
+                if route=='/api/bib/search':
+                    return self.response(200,bib_assistant.search_project_bib(folder,state,payload.get('query',''),payload.get('limit',20)))
+                if route=='/api/bib/validate':
+                    return self.response(200,bib_assistant.validate_citations(folder,state,payload.get('text','')))
+                if route=='/api/bib/section-papers':
+                    return self.response(200,bib_assistant.set_section_cited_papers(folder,payload.get('sectionId',''),payload.get('paper_ids',[])))
+                if route=='/api/bib/delete-paper':
+                    return self.response(200,bib_assistant.delete_cited_paper(folder,payload.get('paper_id','')))
+                if route=='/api/bib/extract':
+                    pdf_bytes=base64.b64decode(payload['pdfData'],validate=True) if payload.get('pdfData') else None
+                    config=read_config(self.server)
+                    has_assistant=bool(config.get('openai_key') or config.get('sub2api_key'))
+                    gen=(lambda body: assistant_response(config,body,120)) if has_assistant else None
+                    return self.response(200,bib_assistant.resolve_bibtex(folder,state,query=payload.get('query',''),pdf_bytes=pdf_bytes,pdf_name=payload.get('pdfName',''),assistant_generate=gen))
+                if route=='/api/bib/append':
+                    pdf_bytes=base64.b64decode(payload['pdfData'],validate=True) if payload.get('pdfData') else None
+                    return self.response(200,bib_assistant.append_bibtex(folder,state,payload.get('bib_file','refs.bib'),payload.get('bibtex',''),allow_duplicate_key=bool(payload.get('allow_duplicate_key')),pdf_bytes=pdf_bytes,pdf_name=payload.get('pdfName',''),save_cited=bool(payload.get('save_cited')),abstract=str(payload.get('abstract','')),pdf_url=str(payload.get('pdf_url',''))))
+            except (ValueError,KeyError,TypeError,OSError) as e: return self.response(400,{'error':str(e)})
+            except Exception as e: return self.response(502,{'error':str(e) or '引用助手请求失败'})
         if route in {'/api/agent/run','/api/agent/cancel','/api/paper/context'}:
             if self.headers.get('X-Draft-Agent')!='1': return self.response(403,{'error':'请通过Project访问 Agent'})
             try:
@@ -719,7 +1054,7 @@ class Handler(BaseHTTPRequestHandler):
             except ImportError: return self.response(503,{'error':'Agent 依赖未就绪，请使用“Launch Caret.command”重新启动。'})
             except CloudError as e: return self.response(502,{'error':str(e)})
             except (ValueError,TypeError,KeyError,OSError) as e: return self.response(400,{'error':str(e)})
-            Agent,folder,state,target,prompt,generate,run_id,provider,model,assistant_generate=prepared
+            Agent,folder,state,target,prompt,generate,run_id,provider,model,assistant_generate,mode,skills=prepared
             with LOCK,RUNS_LOCK:
                 if not (folder/'workspace.json').is_file():return self.response(409,{'error':'Project 已移入回收站，请先恢复'})
                 if run_id in RUNS or (folder/'.agent'/'runs'/run_id).exists(): return self.response(409,{'error':'本轮已提交，请勿重复发送。'})
@@ -730,8 +1065,12 @@ class Handler(BaseHTTPRequestHandler):
                 try:self.wfile.write((json.dumps(event,ensure_ascii=False)+'\n').encode());self.wfile.flush()
                 except (BrokenPipeError,ConnectionResetError,OSError): cancel.set();raise ValueError('连接已中断，Agent 已停止。') from None
             try:
-                emit({'type':'progress','message':'Gemini 只读取当前章节；需要背景时向 GPT 查证。'})
-                agent=Agent(folder,state,target,prompt,generate,run_id,emit,cancel,assistant_generate=assistant_generate,instruction_base=getattr(self.server,'instruction_base',BASE),library_root=getattr(self.server,'library_root',BASE/'style-library'))
+                message = '正在根据当前章节和参考资料进行讨论。' if mode=='discuss' else {
+                    'antigravity':'Antigravity CLI 正在根据已提供的上下文生成修改建议。',
+                    'opencode':'OpenCode API 正在读取当前章节；需要背景时向 GPT 查证。',
+                }.get(provider, 'Gemini 只读取当前章节；需要背景时向 GPT 查证。')
+                emit({'type':'progress','message':message})
+                agent=Agent(folder,state,target,prompt,generate,run_id,emit,cancel,assistant_generate=assistant_generate,instruction_base=getattr(self.server,'instruction_base',BASE),library_root=getattr(self.server,'library_root',BASE/'style-library'),mode=mode,extra_skills=skills)
                 import preferences
                 store=preference_store(self.server);ctx=preferences.context(state,target)
                 ctx['section_type']=agent.reference_section if agent.reference_section!='unknown' else None
@@ -741,7 +1080,7 @@ class Handler(BaseHTTPRequestHandler):
                 agent.writer_rules['instructions']+=preferences.instructions(pref)
                 result=agent.run()
                 try:
-                    if result.get('finishReason')=='STOP' and not cancel.is_set():
+                    if mode=='revise' and result.get('finishReason')=='STOP' and not cancel.is_set():
                         previous=next((m.get('text','') for m in reversed((target or state.get('general',{})).get('chat',[])) if m.get('role')=='model'),'')
                         evidence=[]
                         if preferences.signal(prompt) and re.search(r'\b(?:du|wei)\b|作者|参考|论文库',prompt,re.I) and ctx['section_type']:
@@ -767,7 +1106,23 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 with RUNS_LOCK: RUNS.pop(run_id,None)
             return
-        if urlparse(self.path).path=='/api/models/test':
+        if route=='/api/openai/maintain':
+            if self.headers.get('X-Draft-Instructions')!='1':
+                return self.response(403,{'error':'请通过本地章节编辑页面访问'})
+            try:
+                size=int(self.headers.get('Content-Length','0'))
+                if not 0<size<=16*1024*1024:raise ValueError('章节请求大小无效')
+                payload=json.loads(self.rfile.read(size))
+                overrides=payload['config'];body=payload['request']
+                if (not isinstance(overrides,dict) or set(overrides)-ASSISTANT_FIELDS
+                        or any(not isinstance(v,str) or len(v)>8192 for v in overrides.values())
+                        or not isinstance(body,dict) or set(body)-{'instructions','input','max_output_tokens','text'}):
+                    raise ValueError('章节请求无效')
+                with LOCK:config={**read_config(self.server),**overrides}
+                return self.response(200,assistant_response(config,body,180))
+            except CloudError as e:return self.response(502,{'error':str(e)})
+            except (ValueError,OSError,KeyError,TypeError) as e:return self.response(400,{'error':str(e)})
+        if route in {'/api/models/test','/api/models/list'}:
             if self.headers.get('X-Draft-Settings')!='1':return self.response(403,{'error':'请通过本地设置页面测试'})
             try:
                 size=int(self.headers.get('Content-Length','0'))
@@ -775,6 +1130,8 @@ class Handler(BaseHTTPRequestHandler):
                 config=json.loads(self.rfile.read(size))
                 if not isinstance(config,dict) or set(config)-CONFIG_FIELDS or any(not isinstance(v,str) for v in config.values()):
                     raise ValueError('模型配置无效')
+                if route=='/api/models/list':
+                    return self.response(200,model_catalog(config.get('writer_provider'),config))
                 return self.response(200,test_model(config))
             except CloudError as e:return self.response(502,{'error':str(e)})
             except (ValueError,OSError) as e:return self.response(400,{'error':str(e)})

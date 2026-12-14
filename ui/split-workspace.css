@@ -3,7 +3,17 @@ body.split-workspace{--sidebar-width:210px;--write-fr:1fr;--pdf-fr:1.15fr;displa
 body.split-workspace.has-pdf-pane{grid-template-columns:var(--sidebar-width) minmax(0,var(--write-fr)) 5px minmax(0,var(--pdf-fr))}
 #workspace-topbar{grid-column:1/-1;grid-row:1;height:64px;min-height:0;padding:0 24px;display:flex;align-items:center;gap:24px;border-bottom:1px solid #e5e5e5;background:#ffffff}
 #workspace-topbar .brand{font-size:23px;letter-spacing:-.04em}
-#workspace-project{padding-left:20px;border-left:1px solid #e5e5e5;max-width:300px}#workspace-project #project-picker{margin:0;border:0;background:transparent;font-size:14px;max-width:240px;padding:8px}
+#workspace-project{display:flex;align-items:center;gap:4px;padding-left:20px;border-left:1px solid #e5e5e5;max-width:300px}#workspace-project #project-picker{margin:0;border:0;background:transparent;font-size:14px;max-width:240px;padding:8px;min-width:0;flex:1}#workspace-project #new,#workspace-project #delete-project{display:grid;place-items:center;width:28px;height:28px;margin:0;padding:0;border:1px solid transparent;border-radius:8px;background:transparent;color:#44515f;cursor:pointer;flex-shrink:0}#workspace-project #new:hover{background:#e6eee9;color:#263745}#workspace-project #delete-project:hover:not(:disabled){background:#fdecec;color:#b42318}#workspace-project #delete-project:disabled{opacity:.4;cursor:default}#workspace-project #new svg,#workspace-project #delete-project svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}#workspace-tools > :is(.side-bottom,.label){display:none}
+#workspace-tools > summary{padding:6px 4px 4px;font-size:12px}
+#workspace-tools #latex-panel{margin:4px 0 0;padding:4px 0 0;border:0}
+#workspace-tools #latex-panel > .section-heading,#workspace-tools #latex-panel > .side-note,#workspace-tools #latex-panel > small:last-of-type{display:none}
+#workspace-tools #latex-panel label{margin:4px 0 2px;font-size:11.5px;line-height:1.4}
+#workspace-tools #latex-panel select{padding:5px 8px;font-size:12px}
+#workspace-tools #latex-panel .latex-actions{margin-top:6px;gap:6px}
+#workspace-tools #latex-panel button{padding:6px 8px;font-size:12px;margin-top:5px}
+#workspace-tools #latex-panel .latex-actions button{margin-top:0}
+#workspace-tools #latex-build-status{margin:6px 0 2px;font-size:11.5px}
+#workspace-tools #latex-panel details{margin:2px 0 0;font-size:11.5px}
 #workspace-save{border-left:1px solid #e5e5e5;padding-left:20px}#workspace-save #save-indicator{margin:0;font-size:12px;color:#586574}#workspace-language{margin-left:auto}#workspace-language #language-switch{margin:0;border:0}
 .split-workspace>aside{grid-column:1;grid-row:2;min-height:0;overflow:auto;width:auto;padding:25px 14px;display:flex;flex-direction:column;background:#f7f7f7;border-right:1px solid #e5e5e5}
 .split-workspace>main{grid-column:2;grid-row:2;min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column;position:relative;background:#ffffff}
@@ -17,7 +27,7 @@ body.split-workspace.has-pdf-pane{grid-template-columns:var(--sidebar-width) min
 #workspace-tools>summary{cursor:pointer;font-weight:600;font-size:13px;padding:12px 9px;color:#343e49}#workspace-tools>button{display:block;width:100%;margin:6px 0;text-align:left;font-size:12px;padding:9px;border:0}#workspace-tools .new{position:static}#workspace-tools .side-bottom p{display:none}#workspace-tools .side-bottom{padding-top:8px}#workspace-tools .label{margin-top:15px}
 .split-workspace #draft-panel{margin:0;padding:20px 24px 12px;background:transparent;border-radius:0;border-bottom:1px solid #eeeeee}.split-workspace .draft-heading{flex-wrap:wrap;gap:8px}.split-workspace .draft-heading strong{font:600 22px/1.3 Georgia,serif}.split-workspace .draft-heading small{font-size:11px}.split-workspace .draft-heading button{padding:5px 8px;font-size:10px;background:transparent}
 .split-workspace #draft-panel details{margin-top:8px;font-size:11px}.split-workspace #messages{padding:24px;min-height:0;overflow:auto}.split-workspace .message{font-size:14px;line-height:1.75;margin-bottom:26px}.split-workspace .message .body{font-size:14px;line-height:1.8}.split-workspace .message .who{font-size:12px;font-weight:650;color:#44515f}.split-workspace .message.user{background:transparent;padding:0 0 18px;border-bottom:1px solid #eeeeee;border-radius:0}
-.split-workspace .reading-trace{padding:6px 10px;font-size:10px;margin:8px 0}.split-workspace .reading-trace pre{max-height:120px;font-size:10px}.split-workspace .compose-area{padding:12px 20px 6px}.split-workspace #form{border-radius:10px}.split-workspace #prompt{min-height:65px;font-size:13px}.split-workspace .footnote{font-size:10px}.split-workspace #welcome{padding-top:25px}.split-workspace h1{font-size:28px}
+.split-workspace .reading-trace{padding:6px 10px;font-size:10px;margin:8px 0}.split-workspace .reading-trace pre{max-height:120px;font-size:10px}.split-workspace .compose-area{padding:6px 18px 8px}.split-workspace .compose-area #status,.split-workspace .compose-area .footnote{display:none!important}.split-workspace #form{border-radius:10px}.split-workspace #prompt{min-height:65px;font-size:13px}.split-workspace .footnote{font-size:10px}.split-workspace #welcome{padding-top:25px}.split-workspace h1{font-size:28px}
 #source-pane{display:flex;flex-direction:column;flex:1;min-height:0;padding:16px 18px;background:#ffffff}#source-controls{display:flex;justify-content:space-between;gap:12px;font-size:12px;margin-bottom:10px}#source-state{color:#586574;font-size:11px}#source-fields{display:flex;flex-direction:column;min-height:0;flex:1}#source-fields #latex-source{flex:1;min-height:120px;max-height:none;resize:none;border:1px solid #d7dde4;border-radius:7px;padding:16px;background:#ffffff;font:12px/1.8 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;min-width:0;overflow:auto}#source-fields #latex-file-picker{padding:8px;border:1px solid #d7dde4;border-radius:6px;background:transparent;font-size:12px}#source-fields #latex-file-save{align-self:flex-end;margin-top:12px;padding:8px 14px;font-size:12px}#source-fields #latex-file-status{margin:8px 0 0;font-size:11px;max-height:90px;overflow:auto}
 .source-mode #messages,.source-mode .compose-area,.source-mode #draft-panel{display:none!important}
 #pdf-divider{grid-column:3;grid-row:2;background:#e5e5e5;cursor:col-resize;position:relative;touch-action:none;z-index:2}#pdf-divider:after{content:'Ⅱ';position:absolute;top:45%;left:-4px;background:#ffffff;border:1px solid #d7dde4;border-radius:4px;color:#758393;font-size:10px;line-height:30px;width:11px;text-align:center}.resizing-pdf{cursor:col-resize;user-select:none}
@@ -48,6 +58,31 @@ body.split-workspace{grid-template-rows:40px minmax(0,1fr)}
 #workspace-project,#workspace-save{padding-left:14px}#workspace-project #project-picker{font-size:12px;padding:4px 6px}
 #workspace-save #save-indicator{font-size:11px}#workspace-language #language-switch{padding:4px 8px;font-size:11px}
 #workspace-tabs{height:40px;min-height:40px;padding:0 12px}#workspace-tabs button{padding:10px 12px;font-size:12px}
+#workspace-tabs #overleaf-open{margin-left:auto}
+#workspace-tabs #pdf-toggle{margin-left:0}
+.split-workspace #form{position:relative}
+.split-workspace .composer-bottom{display:flex;align-items:center;justify-content:flex-start;gap:6px;flex-wrap:wrap}
+.split-workspace .composer-bottom #context{display:none}
+.split-workspace .composer-bottom #composer-model{margin-left:auto}
+.split-workspace #conversation-mode #library-open{width:auto;margin:0 0 0 4px;padding:4px 10px;border-radius:999px;border:1px solid var(--border,#d8dde6);background:var(--surface,#fff);color:var(--ink,#1f2937);font-size:12px;font-weight:400;line-height:normal;cursor:pointer;white-space:nowrap}
+.split-workspace #conversation-mode #library-open:hover{background:var(--bg,#f1f5f9)}
+#tab-section-title{font-size:13px;font-weight:650;color:#1f2937;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:10px;margin-right:2px;border-right:1px solid #d7dde4;flex-shrink:0}
+#tab-section-title[hidden]{display:none}
+.split-workspace #draft-panel{padding:5px 16px;border-bottom:1px solid #eeeeee;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
+.split-workspace #draft-panel[hidden]{display:none}
+.split-workspace #draft-panel .draft-heading{display:contents}
+.split-workspace #draft-panel .draft-heading>div:first-child{display:inline-flex;align-items:center;gap:6px;order:1}
+.split-workspace #draft-panel .draft-heading>div:last-child{display:inline-flex;align-items:center;gap:4px;margin-left:auto;order:4}
+.split-workspace #draft-panel #draft-name,.split-workspace #draft-panel #draft-edit{display:none}
+.split-workspace #draft-panel #draft-meta{font-size:11.5px;color:#586574;white-space:nowrap}
+.split-workspace #draft-panel details{margin:0;font-size:11.5px;order:2}
+.split-workspace #draft-panel details[open]{flex-basis:100%;order:10;margin-top:4px}
+.split-workspace #draft-panel .draft-heading button{padding:2px 8px;font-size:11.5px}
+.split-workspace #pending-bar{margin:0;padding:2px 8px;border-radius:6px;background:#eef5ff;border:1px solid #c6daf5;font-size:11.5px;display:inline-flex;align-items:center;gap:6px;order:3}
+.split-workspace #pending-bar[hidden]{display:none}
+.split-workspace #pending-bar button{padding:1px 7px;font-size:11px;border-radius:5px}
+.split-workspace #conversation-toolbar{padding:4px 16px;min-height:0;gap:8px;margin:0;border-bottom:1px solid #eeeeee}
+.split-workspace #conversation-toolbar select,.split-workspace #conversation-toolbar button{padding:2px 8px;font-size:11.5px;min-height:24px;line-height:1.2}
 #workspace-tabs #pdf-toggle{padding:4px 8px}
 .pdf-toolbar{height:40px;min-height:40px;max-height:40px;padding:4px 8px;gap:6px;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
 .pdf-toolbar>*{flex-shrink:0}#pdf-build-label{font-size:10px;max-width:130px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-right:2px;display:block}
